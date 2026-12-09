@@ -98,7 +98,7 @@ test("画面：候補欄は itemCandidateList で作り、data-cand-i の囲み�
 test("画面：単価・品番・容量の入力で他の行の候補欄を作り直す", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "js", "app.js"), "utf8");
   assert.match(src, /refreshKgCandidateCells\(/);
-  assert.match(src, /f==="unitPrice"\s*\|\|\s*f==="code"\s*\|\|\s*f==="capacity"\)\s*this\.refreshKgCandidateCells\(q\)/);
+  assert.match(src, /f==="unitPrice"\s*\|\|\s*f==="code"\s*\|\|\s*f==="capacity"[^)]*\)\s*this\.refreshKgCandidateCells\(q\)/);
 });
 
 test("最終レビュー I1：単位の変更・品名で自動で L にした時も候補欄を作り直す", () => {
