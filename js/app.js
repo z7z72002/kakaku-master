@@ -239,7 +239,7 @@ const Store = {
       if(q.trialSheetNote===undefined) q.trialSheetNote="";
       if(q.officeIndex===undefined) q.officeIndex=0;
       if(q.deletedAt===undefined) q.deletedAt=null;
-      (q.items||[]).forEach(it=>{ if(unitForName(it.name)==="L" && it.unit!=="L") it.unit="L"; });
+      (q.items||[]).forEach(it=>{ const nu = unitForName(it.name); if(it.unit!==nu) it.unit=nu; });
     });
   },
   purgeExpiredTrash(){
@@ -392,6 +392,33 @@ function calcPriceCandidates(costPerKg, settings, recommendedIndex){
   }));
   return { gBase, hBase, base: baseCandidates, small: smallCandidates, big: bigCandidates };
 }
+/* 任意の指数での単価（5段と同じ式）。標準以外の容量・指数が0以下や1以上・原価なしは null（2026-12-10） */
+function priceAtIndex(costPerKg, index, capacity, settings){
+  const s = settings, idx = Number(index), cost = Number(costPerKg);
+  if(!isFinite(idx) || idx <= 0 || idx >= 1 || !isFinite(cost) || cost <= 0) return null;
+  const hBase = ((cost + s.manufacturingCostPerKg) * s.baseContainerKg + s.canFeeBase) * (1 + s.sgaRate);
+  const base = roundUp10(hBase/idx);
+  if(capacity === s.baseContainerKg) return base;
+  if(capacity === s.bigContainerKg) return roundUp10((base/s.baseContainerKg)*s.bigContainerKg + s.bigAddFee);
+  if(capacity === s.smallContainerKg) return roundUp10((base/s.baseContainerKg)*(s.smallContainerKg + s.smallAddKg) + s.smallAddFee);
+  return null;
+}
+/* calcPriceCandidates の結果から、容量に合う5段（16kg=base・4kg=small・18kg=big）を選ぶ */
+function candidatesForCapacity(cand, capacity, s){
+  return capacity === s.baseContainerKg ? cand.base : capacity === s.bigContainerKg ? cand.big : cand.small;
+}
+/* 単価候補の画面の「カスタム指数で計算」欄（原価リストに登録あり・なしの両方で使う） */
+function customIndexFieldHtml(){
+  return `
+        <div class="field" style="margin-top:16px;">
+          <label>カスタム指数で計算（任意の指数を自由に指定できます）</label>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input type="number" step="0.01" min="0.10" max="0.99" id="custom-idx" style="width:100px;">
+            <button class="btn small" id="btn-custom-calc">計算</button>
+          </div>
+          <div id="custom-result" style="margin-top:8px;"></div>
+        </div>`;
+}
 /* 18kg特価から16kg価格を逆算し、4kg国内缶・4kg UN缶（国内缶＋600円）の価格を出す。算出できない時はnull */
 const UN_CAN_ADD_FEE = 600;
 function deriveFromBigPrice(bigPrice, s){
@@ -400,6 +427,50 @@ function deriveFromBigPrice(bigPrice, s){
   const base = roundUp10((big - s.bigAddFee) / s.bigContainerKg * s.baseContainerKg);
   const small = roundUp10((base / s.baseContainerKg) * (s.smallContainerKg + s.smallAddKg) + s.smallAddFee);
   return { base, small, smallUN: small + UN_CAN_ADD_FEE };
+}
+/* 同じ見積書の別の入り目（4/16/18kg）に入力した単価から、この行の入り目の価格候補を出す（2026-12-09 平井さんの指示）。
+   まず16kg価格にそろえ、設定の換算ルール（4kg：÷16×(4＋smallAddKg)＋smallAddFee、18kg：÷16×18＋bigAddFee）で計算する。10円単位で切り上げ。
+   元にするのは同じ品番（前後の空白は無視）・単位Kg・容量が4/16/18で自分と違い・単価>0の行（同じ容量は最初の行）。並びは元が16→18→4 */
+function sameQuoteKgCandidates(items, it, s){
+  if(!it || String(it.unit || "Kg") !== "Kg") return [];
+  const kgs = [s.baseContainerKg, s.bigContainerKg, s.smallContainerKg];
+  const cap = Number(it.capacity);
+  if(!kgs.includes(cap)) return [];
+  const code = String(it.code || "").trim();
+  if(!code) return [];
+  const smallKg = s.smallContainerKg + s.smallAddKg;
+  /* 4kg の UN缶：行の備考が (UN缶) なら国内缶の価格に UN缶代を足す。元が UN缶の 4kg なら UN缶代を引いてから逆算する */
+  const canOf = x => { const n = String((x && x.note) || "").trim(); return n === "(UN缶)" ? "UN" : n === "(国内缶)" ? "国内" : ""; };
+  const tCan = cap === s.smallContainerKg ? canOf(it) : "";
+  const toTarget = b => cap === s.baseContainerKg ? b
+    : cap === s.bigContainerKg ? roundUp10((b / s.baseContainerKg) * s.bigContainerKg + s.bigAddFee)
+    : roundUp10((b / s.baseContainerKg) * smallKg + s.smallAddFee) + (tCan === "UN" ? UN_CAN_ADD_FEE : 0);
+  const tTag = tCan === "UN" ? "・UN缶" : tCan === "国内" ? "・国内缶" : "";
+  const out = [];
+  kgs.forEach(kg=>{
+    if(kg === cap) return;
+    const src = (items || []).find(x=> x && x !== it && String(x.code || "").trim() === code && String(x.unit || "Kg") === "Kg" && Number(x.capacity) === kg);
+    const p = src ? Number(src.unitPrice) : 0;
+    if(!(isFinite(p) && p > 0)) return;
+    const srcUN = kg === s.smallContainerKg && canOf(src) === "UN";
+    let price;
+    if(kg === s.baseContainerKg){
+      price = toTarget(p);
+    } else {
+      let b = null;
+      const q = srcUN ? p - UN_CAN_ADD_FEE : p;
+      if(kg === s.bigContainerKg){ const d = deriveFromBigPrice(p, s); b = d ? d.base : null; }
+      else if(q > s.smallAddFee){ b = roundUp10((q - s.smallAddFee) / smallKg * s.baseContainerKg); }
+      if(!(b > 0)) return;
+      price = toTarget(b);
+    }
+    out.push({ label: `${kg}kg価格${srcUN ? "・UN缶" : ""}（${yen(p)}）から計算${tTag}`, price });
+  });
+  return out;
+}
+/* 単価欄の「価格候補から選ぶ」の一覧：別の入り目から計算した候補を先頭に、今までの候補（calcCandidates）を続ける。描画と選択で同じものを使う */
+function itemCandidateList(items, it, s){
+  return sameQuoteKgCandidates(items, it, s).concat((it && it.calcCandidates) || []);
 }
 /* 4kgの算出：16kg特価（baseMatch）を優先し、無ければ18kg特価（bigMatch）から逆算した16kg価格を基準にする。
    戻り値 {base: 18kgから逆算した16kg価格（16kg特価が基準の時はnull）, domestic: 4kg国内缶, un: 4kg UN缶（登録済みならnull）, domesticRegistered: 国内缶が条件別価格で登録済みか}
@@ -635,7 +706,8 @@ function addBigDerivedCandidates(baseItem, smallItem, baseMatch, smallMatch, big
 function noteForChosenCandidate(note, label){
   const cur = String(note || "").trim();
   if(cur !== "" && cur !== "(国内缶)" && cur !== "(UN缶)") return note;
-  const l = String(label || "");
+  // 「4kg価格・UN缶（¥…）から計算」の元の缶は備考に使わない（行の缶は末尾の「・UN缶」「・国内缶」で決める）
+  const l = String(label || "").replace(/^\d+kg価格[^（]*（[^）]*）から計算/, "");
   if(/UN缶/.test(l)) return "(UN缶)";
   if(/国内缶/.test(l)) return "(国内缶)";
   return note;
@@ -4458,7 +4530,7 @@ const ViewEditor = {
           <input type="number" data-f="unitPrice" value="${it.unitPrice}" placeholder="${it.priceWarning?"特価未登録":""}" ${locked?"disabled":""}>
           ${it.priceWarning?`<div class="hint" style="color:var(--color-danger);margin:2px 0 0;">${it.capacity}KG特価無し</div>`:""}
           ${it.calcCandidate?`<div class="hint" style="margin:2px 0 0;">${escapeHtml(it.calcCandidateLabel)}：${yen(it.calcCandidate)}${locked?"":` <button type="button" class="price-suggest-btn" data-act="apply-calc-candidate" style="width:auto;display:inline;padding:1px 6px;margin:0;">適用</button>`}</div>`:""}
-          ${(!locked && (it.calcCandidates||[]).length) ? candidateSelectHtml(it.calcCandidates) : ""}
+          <div data-cand-i="${i}">${(!locked && itemCandidateList(q.items, it, s).length) ? candidateSelectHtml(itemCandidateList(q.items, it, s)) : ""}</div>
           ${showBigMark?`<div class="hint" style="margin:2px 0 0;"><button type="button" class="price-suggest-btn" data-act="calc-big" style="width:auto;display:inline;padding:1px 6px;margin:0;">${s.bigContainerKg}kgも算出</button></div>`:""}
           <label class="roundup-check">
             <input type="checkbox" data-act="roundup10" ${it.roundUp?"checked":""} ${locked?"disabled":""}> 10円の位を切り上げ
@@ -4599,6 +4671,35 @@ const ViewEditor = {
   },
 
   touch(q){ q.updatedAt = new Date().toISOString(); Store.save(); },
+  /* 「価格候補から選ぶ」を選んだ時。描画と同じ itemCandidateList から選ぶ（別の入り目から計算した候補が先頭に入るため。2026-12-09） */
+  bindCandSelect(candSelect, q, i){
+    candSelect.addEventListener("change", ()=>{
+      if(candSelect.value === "") return;
+      const idx = Number(candSelect.value);
+      const chosen = itemCandidateList(q.items, q.items[i], Store.data.settings)[idx];
+      if(!chosen) return;
+      setItemPrice(q.items[i], chosen.price);
+      q.items[i].priceWarning = false;
+      q.items[i].priceRef = { label: displayCandidateLabel(chosen.label), price: chosen.price };
+      q.items[i].note = noteForChosenCandidate(q.items[i].note, chosen.label);
+      q.items[i].appliedIndex = undefined;
+      q.items[i].calcCandidates = undefined;
+      this.touch(q);
+      App.render();
+    });
+  },
+  /* 単価・品番・容量を入力した時、各行の候補欄だけを作り直す（画面全体は描き直さず、入力中の欄から外れない。2026-12-09） */
+  refreshKgCandidateCells(q){
+    const s = Store.data.settings;
+    document.querySelectorAll("#item-rows [data-cand-i]").forEach(cell=>{
+      const j = Number(cell.dataset.candI);
+      const it = q.items[j];
+      if(!it || cell.contains(document.activeElement)) return;
+      const list = itemCandidateList(q.items, it, s);
+      cell.innerHTML = list.length ? candidateSelectHtml(list) : "";
+      cell.querySelectorAll('[data-act="apply-calc-candidate-select"]').forEach(sel=> this.bindCandSelect(sel, q, j));
+    });
+  },
 
   bind(){
     const q = this.getQuote();
@@ -4797,13 +4898,17 @@ const ViewEditor = {
           const f = inp.dataset.f;
           q.items[i][f] = (f==="capacity"||f==="unitPrice") ? Number(inp.value)||0 : inp.value;
           if(f==="unitPrice"){ q.items[i].appliedIndex = undefined; q.items[i].priceRef = undefined; }
-          if(f==="name" && unitForName(inp.value)==="L" && q.items[i].unit!=="L"){
-            q.items[i].unit = "L";
-            const unitSelect = tr.querySelector('select[data-f="unit"]');
-            if(unitSelect) unitSelect.value = "L";
+          if(f==="name"){
+            const nu = unitForName(inp.value);   // シンナーは L、塗料・硬化剤は Kg（2026-12-09 平井さんの指示）
+            if(q.items[i].unit!==nu){
+              q.items[i].unit = nu;
+              const unitSelect = tr.querySelector('select[data-f="unit"]');
+              if(unitSelect) unitSelect.value = nu;
+            }
           }
           this.touch(q);
           this.updatePreview();
+          if(f==="unitPrice" || f==="code" || f==="capacity" || f==="unit" || f==="name") this.refreshKgCandidateCells(q);   // 品名で自動で L にした時・単位を変えた時も（最終レビュー I1）
           if(f==="code" || f==="capacity"){
             // 品番・容量が変わったら、その行の「参考：他社価格」を作り直す（入力中は少し待つ）
             clearTimeout(tr._tashaTimer);
@@ -4875,21 +4980,7 @@ const ViewEditor = {
         this.touch(q);
         App.render();
       });
-      tr.querySelectorAll('[data-act="apply-calc-candidate-select"]').forEach(candSelect=>{
-        candSelect.addEventListener("change", ()=>{
-          if(candSelect.value === "") return;
-          const idx = Number(candSelect.value);
-          const chosen = q.items[i].calcCandidates[idx];
-          setItemPrice(q.items[i], chosen.price);
-          q.items[i].priceWarning = false;
-          q.items[i].priceRef = { label: displayCandidateLabel(chosen.label), price: chosen.price };
-          q.items[i].note = noteForChosenCandidate(q.items[i].note, chosen.label);
-          q.items[i].appliedIndex = undefined;
-          q.items[i].calcCandidates = undefined;
-          this.touch(q);
-          App.render();
-        });
-      });
+      tr.querySelectorAll('[data-act="apply-calc-candidate-select"]').forEach(candSelect=> this.bindCandSelect(candSelect, q, i));
       const calcBigBtn = tr.querySelector('[data-act="calc-big"]');
       if(calcBigBtn) calcBigBtn.addEventListener("click", ()=>{
         const s = Store.data.settings;
@@ -5164,7 +5255,7 @@ const ViewEditor = {
               <button class="btn small primary" id="btn-manual-cost-calc">計算</button>
             </div>
             <div id="manual-cost-result" style="margin-top:10px;"></div>
-          </div>`;
+          </div>${customIndexFieldHtml()}`;
       } else {
         bodyHtml += `<p class="hint">容量が基準容量（${s.baseContainerKg}kg）・小容量（${s.smallContainerKg}kg）・大容量（${s.bigContainerKg}kg）以外のため、自動計算の対象外です。単価は手入力してください。</p>`;
       }
@@ -5172,7 +5263,7 @@ const ViewEditor = {
       bodyHtml = `<p class="hint">容量が基準容量（${s.baseContainerKg}kg）・小容量（${s.smallContainerKg}kg）・大容量（${s.bigContainerKg}kg）以外のため、自動計算の対象外です。単価は手入力してください。</p>`;
     } else {
       const cand = calcPriceCandidates(product.costPerKg, s, recIdx);
-      const candList = item.capacity === s.baseContainerKg ? cand.base : (item.capacity === s.bigContainerKg ? cand.big : cand.small);
+      const candList = candidatesForCapacity(cand, item.capacity, s);
       const list = candList.slice()
         .sort((a,b)=> (b.recommended - a.recommended) || (a.index - b.index));
       bodyHtml = `
@@ -5194,16 +5285,10 @@ const ViewEditor = {
               <button class="btn small primary" data-act="apply-candidate">この単価にする</button>
             </div>`;
           }).join("")}
-        </div>
-        <div class="field" style="margin-top:16px;">
-          <label>カスタム指数で計算（任意の指数を自由に指定できます）</label>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <input type="number" step="0.01" min="0.10" max="0.99" id="custom-idx" style="width:100px;">
-            <button class="btn small" id="btn-custom-calc">計算</button>
-          </div>
-          <div id="custom-result" style="margin-top:8px;"></div>
-        </div>`;
+        </div>${customIndexFieldHtml()}`;
     }
+    // カスタム指数の計算に使う原価：登録ありは原価リスト、登録なしは入力済みの原価（［計算］したらその原価）
+    let customCost = product ? Number(product.costPerKg) : (Number(item.manualCostPerKg) || null);
 
     const manualHtml = `
       <div class="field" style="margin-top:16px; padding-top:14px; border-top:1px solid var(--color-border);">
@@ -5249,31 +5334,26 @@ const ViewEditor = {
       });
     });
     const customBtn = overlay.querySelector("#btn-custom-calc");
-    if(customBtn && product){
+    if(customBtn){
       customBtn.addEventListener("click", ()=>{
-        const idx = Number(document.getElementById("custom-idx").value);
-        if(!idx || idx<=0){ toast("有効な指数を入力してください", true); return; }
-        const cand = calcPriceCandidates(product.costPerKg, s);
-        const gBase = cand.gBase, hBase = cand.hBase;
-        let price;
-        if(item.capacity === s.baseContainerKg){
-          price = roundUp10(hBase/idx);
-        } else if(item.capacity === s.bigContainerKg){
-          const basePriceAtIdx = roundUp10(hBase/idx);
-          price = roundUp10((basePriceAtIdx/s.baseContainerKg)*s.bigContainerKg+s.bigAddFee);
-        } else {
-          const basePriceAtIdx = roundUp10(hBase/idx);
-          price = roundUp10((basePriceAtIdx/s.baseContainerKg)*(s.smallContainerKg+s.smallAddKg)+s.smallAddFee);
-        }
+        // 登録の無い品番は、原価の欄に今入っている値を使う（［計算］を押し忘れても取り違えない）
+        const costInput = overlay.querySelector("#manual-cost");
+        if(!product && costInput && Number(costInput.value) > 0) customCost = Number(costInput.value);
+        if(!(customCost > 0)){ toast(product ? "原価リストの原価が0のため計算できません" : "先に原価を入れて計算してください", true); return; }
+        const idx = Number(overlay.querySelector("#custom-idx").value);
+        const cost = customCost;
+        const price = priceAtIndex(cost, idx, item.capacity, s);
+        if(price === null){ toast("有効な指数を入力してください（0.10〜0.99）", true); return; }
         const warn = approvalLevel(idx, s);
         const belowMin = minPrice && price < minPrice;
-        const resultEl = document.getElementById("custom-result");
+        const resultEl = overlay.querySelector("#custom-result");
         resultEl.innerHTML = `<div class="candidate-item" data-price="${price}">
-          <div><div class="idx">指数 ${idx.toFixed(2)}</div><div class="price">${yen(price)}</div>${warn?`<div class="warn">⚠ ${warn}</div>`:""}${belowMin?`<div class="warn">⚠ 最低価格（${yen(minPrice)}）を下回っています</div>`:""}</div>
+          <div><div class="idx">指数 ${idx.toFixed(2)}（原価${escapeHtml(String(cost))}円/kgで計算）</div><div class="price">${yen(price)}</div>${warn?`<div class="warn">⚠ ${warn}</div>`:""}${belowMin?`<div class="warn">⚠ 最低価格（${yen(minPrice)}）を下回っています</div>`:""}</div>
           <button class="btn small primary" data-act="apply-candidate">この単価にする</button>
         </div>`;
         resultEl.querySelector('[data-act="apply-candidate"]').addEventListener("click", ()=>{
           setItemPrice(item, price);
+          if(!product) item.manualCostPerKg = cost;   // 試算表の原価欄に使われる
           item.appliedIndex = idx;
           item.priceRef = undefined;
           this.autoAddSmallItem(q, itemIndex);
@@ -5289,8 +5369,12 @@ const ViewEditor = {
         const cost = Number(document.getElementById("manual-cost").value);
         if(!cost || cost<=0){ toast("有効な原価を入力してください", true); return; }
         const cand = calcPriceCandidates(cost, s, recIdx);
-        const list = (item.capacity === s.baseContainerKg ? cand.base : cand.small).slice()
+        const list = candidatesForCapacity(cand, item.capacity, s).slice()
           .sort((a,b)=> (b.recommended - a.recommended) || (a.index - b.index));
+        // カスタム指数は今の原価で計算し直す（前の原価の結果は消す）
+        customCost = cost;
+        const customRes = overlay.querySelector("#custom-result");
+        if(customRes) customRes.innerHTML = "";
         const resultEl = document.getElementById("manual-cost-result");
         resultEl.innerHTML = `<div class="candidate-list">${list.map(c=>{
           const warn = approvalLevel(c.index, s);
