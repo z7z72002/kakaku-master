@@ -239,7 +239,7 @@ const Store = {
       if(q.trialSheetNote===undefined) q.trialSheetNote="";
       if(q.officeIndex===undefined) q.officeIndex=0;
       if(q.deletedAt===undefined) q.deletedAt=null;
-      (q.items||[]).forEach(it=>{ if(unitForName(it.name)==="L" && it.unit!=="L") it.unit="L"; });
+      (q.items||[]).forEach(it=>{ const nu = unitForName(it.name); if(it.unit!==nu) it.unit=nu; });
     });
   },
   purgeExpiredTrash(){
@@ -412,26 +412,32 @@ function sameQuoteKgCandidates(items, it, s){
   const code = String(it.code || "").trim();
   if(!code) return [];
   const smallKg = s.smallContainerKg + s.smallAddKg;
+  /* 4kg の UN缶：行の備考が (UN缶) なら国内缶の価格に UN缶代を足す。元が UN缶の 4kg なら UN缶代を引いてから逆算する */
+  const canOf = x => { const n = String((x && x.note) || "").trim(); return n === "(UN缶)" ? "UN" : n === "(国内缶)" ? "国内" : ""; };
+  const tCan = cap === s.smallContainerKg ? canOf(it) : "";
   const toTarget = b => cap === s.baseContainerKg ? b
     : cap === s.bigContainerKg ? roundUp10((b / s.baseContainerKg) * s.bigContainerKg + s.bigAddFee)
-    : roundUp10((b / s.baseContainerKg) * smallKg + s.smallAddFee);
+    : roundUp10((b / s.baseContainerKg) * smallKg + s.smallAddFee) + (tCan === "UN" ? UN_CAN_ADD_FEE : 0);
+  const tTag = tCan === "UN" ? "・UN缶" : tCan === "国内" ? "・国内缶" : "";
   const out = [];
   kgs.forEach(kg=>{
     if(kg === cap) return;
     const src = (items || []).find(x=> x && x !== it && String(x.code || "").trim() === code && String(x.unit || "Kg") === "Kg" && Number(x.capacity) === kg);
     const p = src ? Number(src.unitPrice) : 0;
     if(!(isFinite(p) && p > 0)) return;
+    const srcUN = kg === s.smallContainerKg && canOf(src) === "UN";
     let price;
     if(kg === s.baseContainerKg){
       price = toTarget(p);
     } else {
       let b = null;
+      const q = srcUN ? p - UN_CAN_ADD_FEE : p;
       if(kg === s.bigContainerKg){ const d = deriveFromBigPrice(p, s); b = d ? d.base : null; }
-      else if(p > s.smallAddFee){ b = roundUp10((p - s.smallAddFee) / smallKg * s.baseContainerKg); }
+      else if(q > s.smallAddFee){ b = roundUp10((q - s.smallAddFee) / smallKg * s.baseContainerKg); }
       if(!(b > 0)) return;
       price = toTarget(b);
     }
-    out.push({ label: `${kg}kg価格（${yen(p)}）から計算`, price });
+    out.push({ label: `${kg}kg価格${srcUN ? "・UN缶" : ""}（${yen(p)}）から計算${tTag}`, price });
   });
   return out;
 }
@@ -673,7 +679,8 @@ function addBigDerivedCandidates(baseItem, smallItem, baseMatch, smallMatch, big
 function noteForChosenCandidate(note, label){
   const cur = String(note || "").trim();
   if(cur !== "" && cur !== "(国内缶)" && cur !== "(UN缶)") return note;
-  const l = String(label || "");
+  // 「4kg価格・UN缶（¥…）から計算」の元の缶は備考に使わない（行の缶は末尾の「・UN缶」「・国内缶」で決める）
+  const l = String(label || "").replace(/^\d+kg価格[^（]*（[^）]*）から計算/, "");
   if(/UN缶/.test(l)) return "(UN缶)";
   if(/国内缶/.test(l)) return "(国内缶)";
   return note;
@@ -4864,10 +4871,13 @@ const ViewEditor = {
           const f = inp.dataset.f;
           q.items[i][f] = (f==="capacity"||f==="unitPrice") ? Number(inp.value)||0 : inp.value;
           if(f==="unitPrice"){ q.items[i].appliedIndex = undefined; q.items[i].priceRef = undefined; }
-          if(f==="name" && unitForName(inp.value)==="L" && q.items[i].unit!=="L"){
-            q.items[i].unit = "L";
-            const unitSelect = tr.querySelector('select[data-f="unit"]');
-            if(unitSelect) unitSelect.value = "L";
+          if(f==="name"){
+            const nu = unitForName(inp.value);   // シンナーは L、塗料・硬化剤は Kg（2026-12-09 平井さんの指示）
+            if(q.items[i].unit!==nu){
+              q.items[i].unit = nu;
+              const unitSelect = tr.querySelector('select[data-f="unit"]');
+              if(unitSelect) unitSelect.value = nu;
+            }
           }
           this.touch(q);
           this.updatePreview();

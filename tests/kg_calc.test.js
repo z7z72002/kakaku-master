@@ -11,7 +11,7 @@ function loadApp() {
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "js", "app.js"), "utf8") +
-    ";this.__t={Store,defaultData,sameQuoteKgCandidates,itemCandidateList};", ctx);
+    ";this.__t={Store,defaultData,sameQuoteKgCandidates,itemCandidateList,noteForChosenCandidate};", ctx);
   const t = ctx.__t;
   t.Store.data = t.defaultData();
   return t;
@@ -104,7 +104,33 @@ test("画面：単価・品番・容量の入力で他の行の候補欄を作�
 test("最終レビュー I1：単位の変更・品名で自動で L にした時も候補欄を作り直す", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "js", "app.js"), "utf8");
   assert.match(src, /f==="unitPrice"\s*\|\|\s*f==="code"\s*\|\|\s*f==="capacity"\s*\|\|\s*f==="unit"\s*\|\|\s*f==="name"\)\s*this\.refreshKgCandidateCells\(q\)/);
-  const i = src.indexOf('if(unitSelect) unitSelect.value = "L";');
+  const i = src.indexOf("if(unitSelect) unitSelect.value = nu;");
   const j = src.indexOf("this.refreshKgCandidateCells(q)", i);
-  assert.ok(i > 0 && j > i, "自動で L にした後に作り直しが来る");
+  assert.ok(i > 0 && j > i, "品名で単位を自動で切り替えた後に作り直しが来る");
+});
+
+test("UN缶：4kg の UN缶の行には国内缶＋600円の候補（名前に UN缶）、国内缶の行には国内缶の候補", () => {
+  const t = loadApp(); const s = t.Store.data.settings;
+  const a = [I(16, 42000), I(4, 0, { note: "(UN缶)" }), I(4, 0, { note: "(国内缶)" })];
+  assert.deepEqual(plain(t.sameQuoteKgCandidates(a, a[1], s)), [{ label: "16kg価格（¥42,000）から計算・UN缶", price: 21350 }]);
+  assert.deepEqual(plain(t.sameQuoteKgCandidates(a, a[2], s)), [{ label: "16kg価格（¥42,000）から計算・国内缶", price: 20750 }]);
+});
+
+test("UN缶：UN缶の 4kg を元にする時は600円を引いてから逆算する", () => {
+  const t = loadApp(); const s = t.Store.data.settings;
+  const a = [I(4, 21350, { note: "(UN缶)" }), I(16, 0)];
+  assert.deepEqual(plain(t.sameQuoteKgCandidates(a, a[1], s)), [{ label: "4kg価格・UN缶（¥21,350）から計算", price: 42000 }]);
+});
+
+test("単位：品名でシンナーは L、塗料・硬化剤は Kg に自動で切り替える", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "js", "app.js"), "utf8");
+  assert.match(src, /if\(f==="name"\)\{\s*const nu = unitForName\(inp\.value\);/);
+  assert.match(src, /forEach\(it=>\{ const nu = unitForName\(it\.name\); if\(it\.unit!==nu\) it\.unit=nu; \}\)/);
+});
+
+test("UN缶：元が UN缶の 4kg の候補を 16kg で選んでも備考は UN缶にしない。行の缶（末尾）だけで決める", () => {
+  const t = loadApp();
+  assert.equal(t.noteForChosenCandidate("(国内缶)", "4kg価格・UN缶（¥21,350）から計算"), "(国内缶)");
+  assert.equal(t.noteForChosenCandidate("(国内缶)", "16kg価格（¥42,000）から計算・UN缶"), "(UN缶)");
+  assert.equal(t.noteForChosenCandidate("(UN缶)", "16kg価格（¥42,000）から計算・国内缶"), "(国内缶)");
 });
