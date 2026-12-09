@@ -401,6 +401,44 @@ function deriveFromBigPrice(bigPrice, s){
   const small = roundUp10((base / s.baseContainerKg) * (s.smallContainerKg + s.smallAddKg) + s.smallAddFee);
   return { base, small, smallUN: small + UN_CAN_ADD_FEE };
 }
+/* 同じ見積書の別の入り目（4/16/18kg）に入力した単価から、この行の入り目の価格候補を出す（2026-12-09 平井さんの指示）。
+   まず16kg価格にそろえ、設定の換算ルール（4kg：÷16×(4＋smallAddKg)＋smallAddFee、18kg：÷16×18＋bigAddFee）で計算する。10円単位で切り上げ。
+   元にするのは同じ品番（前後の空白は無視）・単位Kg・容量が4/16/18で自分と違い・単価>0の行（同じ容量は最初の行）。並びは元が16→18→4 */
+function sameQuoteKgCandidates(items, it, s){
+  if(!it || String(it.unit || "Kg") !== "Kg") return [];
+  const kgs = [s.baseContainerKg, s.bigContainerKg, s.smallContainerKg];
+  const cap = Number(it.capacity);
+  if(!kgs.includes(cap)) return [];
+  const code = String(it.code || "").trim();
+  if(!code) return [];
+  const smallKg = s.smallContainerKg + s.smallAddKg;
+  const toTarget = b => cap === s.baseContainerKg ? b
+    : cap === s.bigContainerKg ? roundUp10((b / s.baseContainerKg) * s.bigContainerKg + s.bigAddFee)
+    : roundUp10((b / s.baseContainerKg) * smallKg + s.smallAddFee);
+  const out = [];
+  kgs.forEach(kg=>{
+    if(kg === cap) return;
+    const src = (items || []).find(x=> x && x !== it && String(x.code || "").trim() === code && String(x.unit || "Kg") === "Kg" && Number(x.capacity) === kg);
+    const p = src ? Number(src.unitPrice) : 0;
+    if(!(isFinite(p) && p > 0)) return;
+    let price;
+    if(kg === s.baseContainerKg){
+      price = toTarget(p);
+    } else {
+      let b = null;
+      if(kg === s.bigContainerKg){ const d = deriveFromBigPrice(p, s); b = d ? d.base : null; }
+      else if(p > s.smallAddFee){ b = roundUp10((p - s.smallAddFee) / smallKg * s.baseContainerKg); }
+      if(!(b > 0)) return;
+      price = toTarget(b);
+    }
+    out.push({ label: `${kg}kg価格（${yen(p)}）から計算`, price });
+  });
+  return out;
+}
+/* 単価欄の「価格候補から選ぶ」の一覧：別の入り目から計算した候補を先頭に、今までの候補（calcCandidates）を続ける。描画と選択で同じものを使う */
+function itemCandidateList(items, it, s){
+  return sameQuoteKgCandidates(items, it, s).concat((it && it.calcCandidates) || []);
+}
 /* 4kgの算出：16kg特価（baseMatch）を優先し、無ければ18kg特価（bigMatch）から逆算した16kg価格を基準にする。
    戻り値 {base: 18kgから逆算した16kg価格（16kg特価が基準の時はnull）, domestic: 4kg国内缶, un: 4kg UN缶（登録済みならnull）, domesticRegistered: 国内缶が条件別価格で登録済みか}
    算出できない時はnull */
