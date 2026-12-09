@@ -4871,7 +4871,7 @@ const ViewEditor = {
           }
           this.touch(q);
           this.updatePreview();
-          if(f==="unitPrice" || f==="code" || f==="capacity") this.refreshKgCandidateCells(q);
+          if(f==="unitPrice" || f==="code" || f==="capacity" || f==="unit" || f==="name") this.refreshKgCandidateCells(q);   // 品名で自動で L にした時・単位を変えた時も（最終レビュー I1）
           if(f==="code" || f==="capacity"){
             // 品番・容量が変わったら、その行の「参考：他社価格」を作り直す（入力中は少し待つ）
             clearTimeout(tr._tashaTimer);

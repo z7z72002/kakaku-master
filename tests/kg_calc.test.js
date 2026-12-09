@@ -100,3 +100,11 @@ test("画面：単価・品番・容量の入力で他の行の候補欄を作�
   assert.match(src, /refreshKgCandidateCells\(/);
   assert.match(src, /f==="unitPrice"\s*\|\|\s*f==="code"\s*\|\|\s*f==="capacity"\)\s*this\.refreshKgCandidateCells\(q\)/);
 });
+
+test("最終レビュー I1：単位の変更・品名で自動で L にした時も候補欄を作り直す", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "js", "app.js"), "utf8");
+  assert.match(src, /f==="unitPrice"\s*\|\|\s*f==="code"\s*\|\|\s*f==="capacity"\s*\|\|\s*f==="unit"\s*\|\|\s*f==="name"\)\s*this\.refreshKgCandidateCells\(q\)/);
+  const i = src.indexOf('if(unitSelect) unitSelect.value = "L";');
+  const j = src.indexOf("this.refreshKgCandidateCells(q)", i);
+  assert.ok(i > 0 && j > i, "自動で L にした後に作り直しが来る");
+});
