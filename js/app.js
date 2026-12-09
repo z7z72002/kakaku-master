@@ -5336,7 +5336,10 @@ const ViewEditor = {
     const customBtn = overlay.querySelector("#btn-custom-calc");
     if(customBtn){
       customBtn.addEventListener("click", ()=>{
-        if(!(customCost > 0)){ toast("先に原価を入れて計算してください", true); return; }
+        // 登録の無い品番は、原価の欄に今入っている値を使う（［計算］を押し忘れても取り違えない）
+        const costInput = overlay.querySelector("#manual-cost");
+        if(!product && costInput && Number(costInput.value) > 0) customCost = Number(costInput.value);
+        if(!(customCost > 0)){ toast(product ? "原価リストの原価が0のため計算できません" : "先に原価を入れて計算してください", true); return; }
         const idx = Number(overlay.querySelector("#custom-idx").value);
         const cost = customCost;
         const price = priceAtIndex(cost, idx, item.capacity, s);
@@ -5345,7 +5348,7 @@ const ViewEditor = {
         const belowMin = minPrice && price < minPrice;
         const resultEl = overlay.querySelector("#custom-result");
         resultEl.innerHTML = `<div class="candidate-item" data-price="${price}">
-          <div><div class="idx">指数 ${idx.toFixed(2)}</div><div class="price">${yen(price)}</div>${warn?`<div class="warn">⚠ ${warn}</div>`:""}${belowMin?`<div class="warn">⚠ 最低価格（${yen(minPrice)}）を下回っています</div>`:""}</div>
+          <div><div class="idx">指数 ${idx.toFixed(2)}（原価${escapeHtml(String(cost))}円/kgで計算）</div><div class="price">${yen(price)}</div>${warn?`<div class="warn">⚠ ${warn}</div>`:""}${belowMin?`<div class="warn">⚠ 最低価格（${yen(minPrice)}）を下回っています</div>`:""}</div>
           <button class="btn small primary" data-act="apply-candidate">この単価にする</button>
         </div>`;
         resultEl.querySelector('[data-act="apply-candidate"]').addEventListener("click", ()=>{

@@ -79,3 +79,18 @@ test("単価候補の画面：原価が入力済みの品目（自動確認の�
   const body = unregisteredBranch();
   assert.ok(/let customCost = product \? Number\(product\.costPerKg\) : \(Number\(item\.manualCostPerKg\) \|\| null\)/.test(body), "登録なしの初期値は item.manualCostPerKg");
 });
+
+test("カスタム指数の結果に、計算に使った原価を出す（取り違え防止）", () => {
+  const SRC2 = SRC.slice(SRC.indexOf("openCandidateModal(q, itemIndex){"));
+  assert.ok(/原価\$\{[^}]*\}円\/kgで計算/.test(SRC2.slice(0, SRC2.indexOf("openSealModal("))), "結果に「原価○円/kgで計算」");
+});
+
+test("登録の無い品番のカスタム指数は、［計算］を押していなくても原価の欄に今入っている値を使う", () => {
+  const body = unregisteredBranch();
+  const h = body.slice(body.indexOf('customBtn.addEventListener("click"'));
+  assert.ok(/#manual-cost/.test(h.slice(0, h.indexOf("priceAtIndex("))), "カスタム指数の計算の前に原価の欄を読む");
+});
+
+test("登録済みで原価が0の品番は「原価リストの原価が0のため計算できません」", () => {
+  assert.ok(unregisteredBranch().includes("原価リストの原価が0のため計算できません"));
+});
