@@ -5287,8 +5287,8 @@ const ViewEditor = {
           }).join("")}
         </div>${customIndexFieldHtml()}`;
     }
-    // カスタム指数の計算に使う原価：登録ありは原価リスト、登録なしは最後に［計算］した手入力の原価
-    let customCost = product ? Number(product.costPerKg) : null;
+    // カスタム指数の計算に使う原価：登録ありは原価リスト、登録なしは入力済みの原価（［計算］したらその原価）
+    let customCost = product ? Number(product.costPerKg) : (Number(item.manualCostPerKg) || null);
 
     const manualHtml = `
       <div class="field" style="margin-top:16px; padding-top:14px; border-top:1px solid var(--color-border);">

@@ -74,3 +74,8 @@ test("単価候補の画面：登録の無い品番の原価計算でもカス�
   assert.ok(!/cand\.base : cand\.small/.test(body), "16kg 以外を4kg扱いにしない");
   assert.ok(body.includes("priceAtIndex("), "カスタム指数は priceAtIndex で計算");
 });
+
+test("単価候補の画面：原価が入力済みの品目（自動確認の見積書など）は、［計算］を押さなくてもその原価でカスタム指数を試算できる", () => {
+  const body = unregisteredBranch();
+  assert.ok(/let customCost = product \? Number\(product\.costPerKg\) : \(Number\(item\.manualCostPerKg\) \|\| null\)/.test(body), "登録なしの初期値は item.manualCostPerKg");
+});
