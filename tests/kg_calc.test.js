@@ -86,3 +86,17 @@ test("itemCandidateList は新しい候補の後に今までの候補が続く",
   assert.equal(c.length, 2); assert.equal(c[0].price, 48450); assert.equal(c[1].label, "UN缶");
   assert.equal(t.itemCandidateList([I(16, 0)], I(16, 0), s).length, 0);
 });
+
+test("画面：候補欄は itemCandidateList で作り、data-cand-i の囲みに入る／選択も同じ一覧から選ぶ", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "js", "app.js"), "utf8");
+  assert.match(src, /data-cand-i="\$\{i\}"/);
+  assert.match(src, /candidateSelectHtml\(itemCandidateList\(q\.items, it, s\)\)/);
+  assert.match(src, /itemCandidateList\(q\.items, q\.items\[i\], Store\.data\.settings\)\[idx\]/);
+  assert.ok(!/q\.items\[i\]\.calcCandidates\[idx\]/.test(src), "選択は calcCandidates を直接見ない");
+});
+
+test("画面：単価・品番・容量の入力で他の行の候補欄を作り直す", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "js", "app.js"), "utf8");
+  assert.match(src, /refreshKgCandidateCells\(/);
+  assert.match(src, /f==="unitPrice"\s*\|\|\s*f==="code"\s*\|\|\s*f==="capacity"\)\s*this\.refreshKgCandidateCells\(q\)/);
+});

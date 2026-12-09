@@ -4496,7 +4496,7 @@ const ViewEditor = {
           <input type="number" data-f="unitPrice" value="${it.unitPrice}" placeholder="${it.priceWarning?"特価未登録":""}" ${locked?"disabled":""}>
           ${it.priceWarning?`<div class="hint" style="color:var(--color-danger);margin:2px 0 0;">${it.capacity}KG特価無し</div>`:""}
           ${it.calcCandidate?`<div class="hint" style="margin:2px 0 0;">${escapeHtml(it.calcCandidateLabel)}：${yen(it.calcCandidate)}${locked?"":` <button type="button" class="price-suggest-btn" data-act="apply-calc-candidate" style="width:auto;display:inline;padding:1px 6px;margin:0;">適用</button>`}</div>`:""}
-          ${(!locked && (it.calcCandidates||[]).length) ? candidateSelectHtml(it.calcCandidates) : ""}
+          <div data-cand-i="${i}">${(!locked && itemCandidateList(q.items, it, s).length) ? candidateSelectHtml(itemCandidateList(q.items, it, s)) : ""}</div>
           ${showBigMark?`<div class="hint" style="margin:2px 0 0;"><button type="button" class="price-suggest-btn" data-act="calc-big" style="width:auto;display:inline;padding:1px 6px;margin:0;">${s.bigContainerKg}kgも算出</button></div>`:""}
           <label class="roundup-check">
             <input type="checkbox" data-act="roundup10" ${it.roundUp?"checked":""} ${locked?"disabled":""}> 10円の位を切り上げ
@@ -4637,6 +4637,35 @@ const ViewEditor = {
   },
 
   touch(q){ q.updatedAt = new Date().toISOString(); Store.save(); },
+  /* 「価格候補から選ぶ」を選んだ時。描画と同じ itemCandidateList から選ぶ（別の入り目から計算した候補が先頭に入るため。2026-12-09） */
+  bindCandSelect(candSelect, q, i){
+    candSelect.addEventListener("change", ()=>{
+      if(candSelect.value === "") return;
+      const idx = Number(candSelect.value);
+      const chosen = itemCandidateList(q.items, q.items[i], Store.data.settings)[idx];
+      if(!chosen) return;
+      setItemPrice(q.items[i], chosen.price);
+      q.items[i].priceWarning = false;
+      q.items[i].priceRef = { label: displayCandidateLabel(chosen.label), price: chosen.price };
+      q.items[i].note = noteForChosenCandidate(q.items[i].note, chosen.label);
+      q.items[i].appliedIndex = undefined;
+      q.items[i].calcCandidates = undefined;
+      this.touch(q);
+      App.render();
+    });
+  },
+  /* 単価・品番・容量を入力した時、各行の候補欄だけを作り直す（画面全体は描き直さず、入力中の欄から外れない。2026-12-09） */
+  refreshKgCandidateCells(q){
+    const s = Store.data.settings;
+    document.querySelectorAll("#item-rows [data-cand-i]").forEach(cell=>{
+      const j = Number(cell.dataset.candI);
+      const it = q.items[j];
+      if(!it || cell.contains(document.activeElement)) return;
+      const list = itemCandidateList(q.items, it, s);
+      cell.innerHTML = list.length ? candidateSelectHtml(list) : "";
+      cell.querySelectorAll('[data-act="apply-calc-candidate-select"]').forEach(sel=> this.bindCandSelect(sel, q, j));
+    });
+  },
 
   bind(){
     const q = this.getQuote();
@@ -4842,6 +4871,7 @@ const ViewEditor = {
           }
           this.touch(q);
           this.updatePreview();
+          if(f==="unitPrice" || f==="code" || f==="capacity") this.refreshKgCandidateCells(q);
           if(f==="code" || f==="capacity"){
             // 品番・容量が変わったら、その行の「参考：他社価格」を作り直す（入力中は少し待つ）
             clearTimeout(tr._tashaTimer);
@@ -4913,21 +4943,7 @@ const ViewEditor = {
         this.touch(q);
         App.render();
       });
-      tr.querySelectorAll('[data-act="apply-calc-candidate-select"]').forEach(candSelect=>{
-        candSelect.addEventListener("change", ()=>{
-          if(candSelect.value === "") return;
-          const idx = Number(candSelect.value);
-          const chosen = q.items[i].calcCandidates[idx];
-          setItemPrice(q.items[i], chosen.price);
-          q.items[i].priceWarning = false;
-          q.items[i].priceRef = { label: displayCandidateLabel(chosen.label), price: chosen.price };
-          q.items[i].note = noteForChosenCandidate(q.items[i].note, chosen.label);
-          q.items[i].appliedIndex = undefined;
-          q.items[i].calcCandidates = undefined;
-          this.touch(q);
-          App.render();
-        });
-      });
+      tr.querySelectorAll('[data-act="apply-calc-candidate-select"]').forEach(candSelect=> this.bindCandSelect(candSelect, q, i));
       const calcBigBtn = tr.querySelector('[data-act="calc-big"]');
       if(calcBigBtn) calcBigBtn.addEventListener("click", ()=>{
         const s = Store.data.settings;
