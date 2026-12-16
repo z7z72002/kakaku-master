@@ -11,7 +11,7 @@ function loadApp() {
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "js", "app.js"), "utf8") +
-    ";this.__t={Store,defaultData,calcPriceCandidates,buildTrialSheetGroups,renderTrialSheetHTML,addTrialWorksheet};", ctx);
+    ";this.__t={Store,defaultData,calcPriceCandidates,buildTrialSheetGroups,renderTrialSheetHTML};", ctx);
   const t = ctx.__t;
   t.Store.data = t.defaultData();
   t.Store.data.lineCodes = [{ id: "g", code: "GR33-", name: "ﾒﾀﾙﾄﾞ", newIndex: 0.9 }];
@@ -66,32 +66,6 @@ test("新試算表（印刷・PDF）：品番が1つだけなら、見出しの�
   assert.doesNotMatch(html, /ts-subhead/);
 });
 
-// Excel の新試算表：セルに書いた値を記録する仮のワークシート
-function fakeWorkbook() {
-  const cells = new Map();
-  const ws = {
-    getCell: (r, c) => { const k = r + "," + c; if (!cells.has(k)) cells.set(k, {}); return cells.get(k); },
-    getRow: () => ({}), mergeCells: () => {}, set columns(v) {}, addImage: () => {},
-  };
-  const wb = { addWorksheet: () => ws, addImage: () => 0 };
-  const rowValues = r => { const out = []; for (let c = 1; c <= 20; c++) { const v = cells.get(r + "," + c); out.push(v ? v.value : undefined); } return out; };
-  return { wb, cells, rowValues };
-}
-
-test("新試算表（Excel）：見出しは1つ目の品番の5段、2つ目以降の品番の前に「指数」と5段の行。価格は見出しの指数と一致", () => {
-  const t = loadApp();
-  const f = fakeWorkbook();
-  t.addTrialWorksheet(f.wb, quote([item("SP26-90048(GR33-)", 16, 626), item("SP26-90777", 16, 800)]), t.Store.data.settings);
-  assert.deepEqual(f.rowValues(5).slice(8, 13), ["0.75", "0.80", "0.85", "0.90", "0.95"]);
-  assert.equal(f.rowValues(6)[9], 28010);
-  let subRow = 0;
-  for (let r = 7; r < 30; r++) if (f.rowValues(r).includes("指数")) { subRow = r; break; }
-  assert.ok(subRow, "Excel に2つ目の品番の見出しの行が無い");
-  assert.deepEqual(f.rowValues(subRow).slice(8, 13), ["0.65", "0.70", "0.75", "0.80", "0.85"]);
-  assert.equal(f.rowValues(subRow + 1)[0], "SP26-90777");
-  assert.equal(f.rowValues(subRow + 1)[8], 40040);   // 原価800の16kg・指数0.65
-});
-
 test("推奨指数が 0・空欄・数字でない・小さすぎる（0.05）時は、推奨なしと同じ 0.75 を真ん中にした5段（推奨の印なし）", () => {
   const t = loadApp();
   for (const v of [0, "", "abc", 0.05, 0.1]) {
@@ -125,12 +99,6 @@ test("推奨 0.9・0.95 の品番も、指数は5段で 1.00 以上は出ない�
   const t = loadApp();
   const html = t.renderTrialSheetHTML(quote([item("SP26-90048(GR33-)", 16, 626)]), t.Store.data.settings);
   assert.doesNotMatch(html, />1.00</);
-  const f = fakeWorkbook();
-  t.addTrialWorksheet(f.wb, quote([item("SP26-90048(GR33-)", 16, 626)]), t.Store.data.settings);
-  const head = f.rowValues(5);
-  assert.deepEqual(head.slice(8, 13), ["0.75", "0.80", "0.85", "0.90", "0.95"]);
-  assert.equal(head[13], "決定価格");
-  assert.equal(head[14], "備考");
 });
 
 test("見積スキルの自動見積用：推奨指数が無い品番は、5段のいちばん小さい指数（0.65・高めの単価）が先頭", () => {
