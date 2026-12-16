@@ -4245,9 +4245,9 @@ async function exportInternalSheet(quote){
   const handle = await loadTemplateHandle();
   if(!handle) throw new Error("見本の Excel を選んでください");
   const bytes = await readTemplateBytes(handle);
-  const plan = planInternalSheet(quote, internalSheetDeps(quote));
-  if(!plan.ok) throw new Error(plan.message);
-  const out = fillInternalTemplate(bytes, plan, XLSX);
+  const r = planInternalSheet(quote, internalSheetDeps(quote));
+  if(!r.ok) throw new Error(r.message);
+  const out = fillInternalTemplate(bytes, r.plan, XLSX);
   if(!out.ok) throw new Error(out.message);
   const name = internalSheetFileName(quote);
   downloadFile(name, out.bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
