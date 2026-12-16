@@ -122,3 +122,19 @@ test("原価の無い品目は見出しに使わず黄色も付けない。原�
   assert.equal(p.trialCells.D9, null);
   assert.ok(!p.yellow.includes("F9"));
 });
+
+test("原価0の品目は、適用した指数があっても見出しの計算と黄色の印に使わない（Focus 5）", () => {
+  const q = JSON.parse(JSON.stringify(q3));
+  q.items.push(it("EC-TEST-0009", "ﾃｽﾄ ｾﾞﾛ", 16, 0, 0.5));
+  const p = m.planInternalSheet(q, deps).plan;
+  assert.deepEqual(["I6","J6","K6","L6","M6","N6","O6"].map(a => p.trialCells[a]), [0.65,0.7,0.75,0.8,0.85,0.9,0.95]);
+  assert.ok(!p.yellow.includes("F13"));
+  assert.doesNotMatch(p.boxText, /注意|範囲外/);
+  assert.equal(p.trialCells.A13, "EC-TEST-0009");
+});
+test("同じ品番・同じ容量が2行あれば、書かずに知らせる（黙って落とさない）", () => {
+  const q = { date: "2026-12-16", customerCompany: "サンプル塗料株式会社", items: [it("EC-TEST-0001", "ﾃｽﾄ", 16, 30000), it("EC-TEST-0001", "ﾃｽﾄ", 16, 28000)] };
+  const r = m.planInternalSheet(q, deps);
+  assert.equal(r.ok, false);
+  assert.equal(r.message, "同じ品番・容量が2行あります（見本には1行しか入りません）：EC-TEST-0001（16kg）");
+});

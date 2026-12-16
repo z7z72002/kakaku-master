@@ -16,12 +16,13 @@ function roundToStep(idx){
 /* 品目の真ん中の指数：適用した指数があればそれを 0.05 刻みに。無ければ金額から逆算（いちばん近い 0.05 刻み、同じ差なら小さい方）。
    原価・単価が無ければ null */
 function centerIndexFor(row, priceAt){
+  // 原価・単価が無い品目は、適用した指数があっても使わない（見出しの計算にも黄色の印にも入れない）
+  const price = Number(row.price), cost = Number(row.cost);
+  if(!(price > 0) || !(cost > 0)) return null;
   const applied = row.appliedIndex;
   if(applied !== undefined && applied !== null && applied !== "" && isFinite(Number(applied)) && Number(applied) > 0){
     return roundToStep(applied);
   }
-  const price = Number(row.price), cost = Number(row.cost);
-  if(!(price > 0) || !(cost > 0)) return null;
   let best = null, bestDiff = Infinity;
   for(let k = 6; k <= 24; k++){            // 0.30〜1.20
     const idx = roundIdx2(k * INDEX_STEP);
@@ -110,6 +111,12 @@ function planInternalSheet(quote, deps){
     byCode.get(code).push(it);
   });
   if(order.length > L.maxProducts) return { ok: false, message: `見本に入るのは${L.maxProducts}品番までです（今は ${order.length} 品番）` };
+  // 同じ品番・同じ容量が2行あると、見本には1行しか入らない（黙って落とさない）
+  const dup = [];
+  order.forEach(code => [base, small].forEach(cap => {
+    if(byCode.get(code).filter(x => Number(x.capacity) === cap).length > 1) dup.push(`${code}（${cap}kg）`);
+  }));
+  if(dup.length) return { ok: false, message: `同じ品番・容量が2行あります（見本には1行しか入りません）：${dup.join("、")}` };
 
   // 品目（容量ごと）の真ん中の指数
   const rows = [];
@@ -380,7 +387,7 @@ function hideCols(xml, cols){
       const boundary = c > hi || hide.has(c) !== hide.has(start);
       if(boundary){
         let seg = setAttr(setAttr(t, "min", String(start)), "max", String(c - 1));
-        seg = hide.has(start) ? setAttr(seg, "hidden", "1") : delAttr(seg, "hidden");
+        if(hide.has(start)) seg = setAttr(seg, "hidden", "1");   // 隠さない範囲の hidden は見本のまま
         out.push({ min: start, xml: seg });
         start = c;
       }

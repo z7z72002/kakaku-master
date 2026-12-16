@@ -14,7 +14,7 @@ function files(opt){
   f["xl/sharedStrings.xml"] = `<?xml version="1.0" encoding="UTF-8"?><sst ${NS} count="2" uniqueCount="2"><si><t>品　　番</t></si><si><r><t>決定価格</t></r><r><t>(現行特価）</t></r></si></sst>`;
   f["xl/calcChain.xml"] = `<?xml version="1.0" encoding="UTF-8"?><calcChain ${NS}><c r="I7" i="2"/></calcChain>`;
   const p6 = opt.noDecided ? "" : `<c r="P6" s="2" t="s"><v>1</v></c>`;
-  f["xl/worksheets/sheet2.xml"] = `<?xml version="1.0" encoding="UTF-8"?><worksheet ${NS}><cols><col min="1" max="2" width="20" customWidth="1"/><col min="9" max="16" width="6" style="1" customWidth="1"/></cols><sheetData>` +
+  f["xl/worksheets/sheet2.xml"] = `<?xml version="1.0" encoding="UTF-8"?><worksheet ${NS}><cols><col min="1" max="2" width="20" customWidth="1"${opt.hiddenColA ? " hidden=\"1\"" : ""}/><col min="9" max="16" width="6" style="1" customWidth="1"/></cols><sheetData>` +
     `<row r="4" spans="1:16"><c r="A4" s="1"/><c r="D4" s="1"/></row>` +
     `<row r="6" spans="1:16"><c r="A6" s="2" t="s"><v>0</v></c><c r="I6" s="1"><v>0.7</v></c><c r="O6" s="1"><v>1</v></c>${p6}</row>` +
     `<row r="7" spans="1:16"><c r="A7" s="1"/><c r="D7" s="1"/><c r="F7" s="1"/><c r="H7" s="1"><v>26026</v></c><c r="I7" s="1"><f t="shared" ref="I7:O7" si="0">ROUNDUP($H7/I$6,-1)</f><v>37180</v></c><c r="J7" s="1"><f t="shared" si="0"/><v>1</v></c><c r="O7" s="1"><f t="shared" si="0"/><v>1</v></c><c r="P7" s="1"/></row>` +

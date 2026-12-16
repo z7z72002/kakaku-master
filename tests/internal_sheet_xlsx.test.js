@@ -66,6 +66,10 @@ test("列を隠す：<col> の範囲を分けて hidden=1", () => {
   const x = part(run().bytes, "xl/worksheets/sheet2.xml");
   assert.match(x, /<col min="9" max="13" width="6" style="1" customWidth="1"\/><col min="14" max="15" width="6" style="1" customWidth="1" hidden="1"\/><col min="16" max="16" width="6" style="1" customWidth="1"\/>/);
 });
+test("列を隠す：見本で隠してある別の列（A:B）はそのまま隠しておく", () => {
+  const x = part(run(undefined, { hiddenColA: true }).bytes, "xl/worksheets/sheet2.xml");
+  assert.match(x, /<col min="1" max="2" width="20" customWidth="1" hidden="1"\/>/);
+});
 test("見積書の行の表示・非表示（無い行は足す）", () => {
   const q = part(run().bytes, "xl/worksheets/sheet1.xml");
   assert.match(q, /<row r="20" [^>]*>/); assert.doesNotMatch(q.match(/<row r="20" [^>]*>/)[0], /hidden/);
