@@ -4819,6 +4819,7 @@ const ViewEditor = {
         seals: [null,null,null], deletedAt: null, createdAt: now, updatedAt: now
       });
       delete copy.replyDraft;
+      delete copy.shisanRequestId;   // 見積依頼ID（添付ボタンで登録依頼の下書きを作る印）は複製しない
       delete copy.sourceMail;
       Store.data.quotes.push(copy);
       Store.save();
