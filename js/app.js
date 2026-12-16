@@ -428,7 +428,7 @@ function deriveFromBigPrice(bigPrice, s){
   const small = roundUp10((base / s.baseContainerKg) * (s.smallContainerKg + s.smallAddKg) + s.smallAddFee);
   return { base, small, smallUN: small + UN_CAN_ADD_FEE };
 }
-/* 同じ見積書の別の入り目（4/16/18kg）に入力した単価から、この行の入り目の価格候補を出す（2026-12-09 平井さんの指示）。
+/* 同じ見積書の別の入り目（4/16/18kg）に入力した単価から、この行の入り目の価格候補を出す（2026-12-09 の指示）。
    まず16kg価格にそろえ、設定の換算ルール（4kg：÷16×(4＋smallAddKg)＋smallAddFee、18kg：÷16×18＋bigAddFee）で計算する。10円単位で切り上げ。
    元にするのは同じ品番（前後の空白は無視）・単位Kg・容量が4/16/18で自分と違い・単価>0の行（同じ容量は最初の行）。並びは元が16→18→4 */
 function sameQuoteKgCandidates(items, it, s){
@@ -4704,7 +4704,7 @@ const ViewEditor = {
           q.items[i][f] = (f==="capacity"||f==="unitPrice") ? Number(inp.value)||0 : inp.value;
           if(f==="unitPrice"){ q.items[i].appliedIndex = undefined; q.items[i].priceRef = undefined; }
           if(f==="name"){
-            const nu = unitForName(inp.value);   // シンナーは L、塗料・硬化剤は Kg（2026-12-09 平井さんの指示）
+            const nu = unitForName(inp.value);   // シンナーは L、塗料・硬化剤は Kg（2026-12-09 の指示）
             if(q.items[i].unit!==nu){
               q.items[i].unit = nu;
               const unitSelect = tr.querySelector('select[data-f="unit"]');
