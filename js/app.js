@@ -4258,6 +4258,47 @@ async function exportInternalSheet(quote){
 /* ==========================================================
    画面：見積書エディタ
    ========================================================== */
+/* ---------- 見積書編集の「元に戻す」の控え（2026-12-16） ----------
+   変更のたびに「変える前の見積書」を控えの山に積む。同じ欄に続けて打った分（同じ groupKey）はまとめて1回。
+   印の無い変更（ボタン・欄を離れた時の自動の変更）は必ず別の1回。検印が変わったら控えを消す。 */
+function createUndoHistory(limit = 30){
+  const snap = q=>{ const o = Object.assign({}, q); delete o.updatedAt; return JSON.stringify(o); };
+  const sealsOf = q=> JSON.stringify(q.seals || null);
+  let stack = [], last = null, lastSeals = null, lastKey = null;
+  return {
+    quoteId: null,
+    reset(q){
+      stack = []; lastKey = null;
+      last = q ? snap(q) : null;
+      lastSeals = q ? sealsOf(q) : null;
+      this.quoteId = q ? q.id : null;
+    },
+    record(q, groupKey){
+      if(last === null || this.quoteId !== q.id){ this.reset(q); return; }
+      if(sealsOf(q) !== lastSeals){ this.reset(q); return; }
+      const cur = snap(q);
+      if(cur === last) return;
+      const key = groupKey || null;
+      if(!(key && key === lastKey)){
+        stack.push(last);
+        if(stack.length > limit) stack.splice(0, stack.length - limit);
+      }
+      last = cur; lastKey = key;
+    },
+    undo(q){
+      if(!stack.length) return false;
+      const prev = stack.pop();
+      const data = JSON.parse(prev);
+      const id = q.id;
+      Object.keys(q).forEach(k=>{ if(k !== "updatedAt") delete q[k]; });
+      Object.assign(q, data, { id });
+      last = prev; lastKey = null; lastSeals = sealsOf(q);
+      return true;
+    },
+    canUndo(){ return stack.length > 0; }
+  };
+}
+
 const ViewEditor = {
   candidateModalCtx: null,
   previewMode: "quote",
