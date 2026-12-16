@@ -77,7 +77,7 @@ const INTERNAL_SHEET_LAYOUT = {
   quoteRowsFirst: 20, quoteRowsLast: 47,
   quoteDateCell: "J4",
   checks: [{ sheet: "試算表", cell: "A6", includes: "品" }, { sheet: "試算表", cell: "P6", includes: "決定価格" }],
-  textBoxName: "TextBox 7"
+  textBoxName: "テキスト ボックス 7"   // Excel の画面では「TextBox 7」と表示される
 };
 
 function colLetter(n){ let s = ""; while(n > 0){ const k = (n - 1) % 26; s = String.fromCharCode(65 + k) + s; n = Math.floor((n - 1) / 26); } return s; }
@@ -195,6 +195,310 @@ function planInternalSheet(quote, deps){
   } };
 }
 
+/* ---------- 見本の xlsx（zip）の XML を最小限だけ書き換える ---------- */
+class TemplateShapeError extends Error {}
+const shapeError = what => new TemplateShapeError(`見本の形が変わっています（${what}）`);
+
+function xmlEsc(s){ return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+function xmlUnesc(s){ return String(s).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&"); }
+function splitAddr(a){ const m = /^([A-Z]+)(\d+)$/.exec(a); return { col: m[1], row: Number(m[2]) }; }
+function colNumber(letters){ let n = 0; for(const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64); return n; }
+function getAttr(tag, name){ const m = new RegExp(`\\s${name}="([^"]*)"`).exec(tag); return m ? m[1] : null; }
+function setAttr(tag, name, value){
+  if(new RegExp(`\\s${name}="[^"]*"`).test(tag)) return tag.replace(new RegExp(`\\s${name}="[^"]*"`), ` ${name}="${value}"`);
+  return tag.replace(/\s*(\/?)>$/, ` ${name}="${value}"$1>`);
+}
+function delAttr(tag, name){ return tag.replace(new RegExp(`\\s${name}="[^"]*"`), ""); }
+
+/* zip の部品の読み書き */
+function zipPart(z, XLSX, name){
+  const e = XLSX.CFB.find(z, "/" + name);
+  return e ? new TextDecoder("utf-8").decode(e.content instanceof Uint8Array ? e.content : new Uint8Array(e.content)) : null;
+}
+function zipSet(z, XLSX, name, text){
+  const e = XLSX.CFB.find(z, "/" + name);
+  const bytes = new TextEncoder().encode(text);
+  if(e){ e.content = bytes; e.size = bytes.length; } else XLSX.CFB.utils.cfb_add(z, "/" + name, bytes);
+}
+function resolveTarget(baseDir, target){
+  if(target.startsWith("/")) return target.slice(1);
+  const parts = (baseDir ? baseDir.split("/") : []);
+  target.split("/").forEach(p => { if(p === "..") parts.pop(); else if(p !== ".") parts.push(p); });
+  return parts.join("/");
+}
+function relsOf(path){ const i = path.lastIndexOf("/"); return path.slice(0, i) + "/_rels/" + path.slice(i + 1) + ".rels"; }
+function relTarget(relsXml, id){
+  const tag = (relsXml.match(/<Relationship\s[^>]*>/g) || []).find(t => getAttr(t, "Id") === id);
+  return tag ? getAttr(tag, "Target") : null;
+}
+
+function sheetPath(z, XLSX, name){
+  const wb = zipPart(z, XLSX, "xl/workbook.xml");
+  const tag = (wb.match(/<sheet\s[^>]*>/g) || []).find(t => xmlUnesc(getAttr(t, "name") || "") === name);
+  if(!tag) return null;
+  const target = relTarget(zipPart(z, XLSX, "xl/_rels/workbook.xml.rels"), getAttr(tag, "r:id"));
+  return target ? resolveTarget("xl", target) : null;
+}
+function sharedStrings(z, XLSX){
+  const x = zipPart(z, XLSX, "xl/sharedStrings.xml");
+  if(!x) return [];
+  return (x.match(/<si>[\s\S]*?<\/si>/g) || []).map(si => (si.match(/<t[^>]*>[\s\S]*?<\/t>/g) || []).map(t => xmlUnesc(t.replace(/<[^>]+>/g, ""))).join(""));
+}
+
+/* シートの XML の中の行・セル */
+function findRow(xml, r){
+  const re = new RegExp(`<row r="${r}"[\\s>/]`);
+  const m = re.exec(xml);
+  if(!m) return null;
+  const start = m.index, openEnd = xml.indexOf(">", start);
+  if(xml[openEnd - 1] === "/") return { start, end: openEnd + 1, open: xml.slice(start, openEnd + 1), body: "", selfClosing: true };
+  const close = xml.indexOf("</row>", openEnd);
+  return { start, end: close + 6, open: xml.slice(start, openEnd + 1), body: xml.slice(openEnd + 1, close), selfClosing: false };
+}
+function rowXml(row){ return row.selfClosing && !row.body ? row.open : (row.selfClosing ? row.open.replace(/\/>$/, ">") : row.open) + row.body + "</row>"; }
+function ensureRow(xml, r){
+  if(findRow(xml, r)) return xml;
+  const sd = xml.indexOf("<sheetData>");
+  let insertAt = -1;
+  const re = /<row r="(\d+)"/g; re.lastIndex = sd; let m;
+  while((m = re.exec(xml))){ if(Number(m[1]) > r){ insertAt = m.index; break; } }
+  if(insertAt < 0) insertAt = xml.indexOf("</sheetData>");
+  if(sd < 0 || insertAt < 0){
+    if(/<sheetData\/>/.test(xml)) return xml.replace("<sheetData/>", `<sheetData><row r="${r}"></row></sheetData>`);
+    throw shapeError("シートの中身");
+  }
+  return xml.slice(0, insertAt) + `<row r="${r}"></row>` + xml.slice(insertAt);
+}
+function cellsOf(body){
+  const out = []; const re = /<c r="([A-Z]+\d+)"[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g; let m;
+  while((m = re.exec(body))) out.push({ addr: m[1], xml: m[0], index: m.index });
+  return out;
+}
+function colStyle(xml, colNo){
+  const cols = (xml.match(/<col\s[^>]*\/>/g) || []).find(t => Number(getAttr(t, "min")) <= colNo && colNo <= Number(getAttr(t, "max")));
+  return cols ? getAttr(cols, "style") : null;
+}
+/* セルを置き換える。make(oldCellXml|null, sAttr|null) が新しいセルの XML を返す */
+function replaceCell(xml, addr, make){
+  const { col, row } = splitAddr(addr);
+  xml = ensureRow(xml, row);
+  const R = findRow(xml, row);
+  const cells = cellsOf(R.body);
+  const cur = cells.find(c => c.addr === addr);
+  let body;
+  if(cur){
+    body = R.body.slice(0, cur.index) + make(cur.xml, getAttr(cur.xml.match(/^<c[^>]*>/)[0], "s")) + R.body.slice(cur.index + cur.xml.length);
+  } else {
+    const rowS = getAttr(R.open, "customFormat") === "1" ? getAttr(R.open, "s") : null;
+    const s = rowS || colStyle(xml, colNumber(col));
+    const n = colNumber(col);
+    const after = cells.find(c => colNumber(splitAddr(c.addr).col) > n);
+    const at = after ? after.index : R.body.length;
+    body = R.body.slice(0, at) + make(null, s) + R.body.slice(at);
+  }
+  const newRow = rowXml({ open: R.selfClosing ? R.open.replace(/\/>$/, ">") : R.open, body, selfClosing: false });
+  return xml.slice(0, R.start) + newRow + xml.slice(R.end);
+}
+function cellValueXml(addr, s, value){
+  const sa = s != null ? ` s="${s}"` : "";
+  if(value === null || value === undefined || value === "") return `<c r="${addr}"${sa}/>`;
+  if(typeof value === "number") return `<c r="${addr}"${sa}><v>${value}</v></c>`;
+  return `<c r="${addr}"${sa} t="inlineStr"><is><t xml:space="preserve">${xmlEsc(value)}</t></is></c>`;
+}
+function rangeCells(ref){
+  const [a, b] = ref.split(":"); const A = splitAddr(a), B = splitAddr(b || a);
+  const out = [];
+  for(let r = A.row; r <= B.row; r++) for(let c = colNumber(A.col); c <= colNumber(B.col); c++) out.push(colLetter(c) + r);
+  return out;
+}
+function writeCells(xml, cells){
+  const addrs = Object.keys(cells);
+  const writing = new Set(addrs);
+  // 共有数式の元のセルを消す時は、その範囲を全部書き換える時だけ（借りている式が壊れるため）
+  addrs.forEach(a => {
+    const R = findRow(xml, splitAddr(a).row);
+    const cur = R && cellsOf(R.body).find(c => c.addr === a);
+    const f = cur && /<f\s[^>]*t="shared"[^>]*ref="([^"]+)"/.exec(cur.xml);
+    if(f && rangeCells(f[1]).some(x => !writing.has(x))) throw shapeError(`${a} の共有数式`);
+  });
+  addrs.forEach(a => { xml = replaceCell(xml, a, (old, s) => cellValueXml(a, s, cells[a])); });
+  return xml;
+}
+
+/* 黄色の塗り：書式を複製して塗りだけ黄色にする */
+function makeYellowStyler(stylesXml){
+  let st = stylesXml;
+  const fillsCount = Number((/<fills count="(\d+)"/.exec(st) || [])[1]);
+  if(!isFinite(fillsCount)) throw shapeError("書式");
+  st = st.replace(/<fills count="\d+">/, `<fills count="${fillsCount + 1}">`)
+         .replace("</fills>", `<fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/><bgColor indexed="64"/></patternFill></fill></fills>`);
+  const yellowFillId = fillsCount;
+  const xfsBlock = /<cellXfs count="(\d+)">([\s\S]*?)<\/cellXfs>/.exec(st);
+  if(!xfsBlock) throw shapeError("書式");
+  const xfs = xfsBlock[2].match(/<xf\s[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g) || [];
+  const added = [], cache = new Map();
+  const variant = s => {
+    const key = String(s == null ? 0 : s);
+    if(cache.has(key)) return cache.get(key);
+    const src = xfs[Number(key)] || xfs[0];
+    let open = src.match(/^<xf[^>]*?\/?>/)[0];
+    const selfClose = /\/>$/.test(open);
+    open = setAttr(setAttr(open, "fillId", String(yellowFillId)), "applyFill", "1");
+    const x = selfClose ? open : open + src.slice(src.match(/^<xf[^>]*?>/)[0].length);
+    const id = xfs.length + added.length;
+    added.push(x); cache.set(key, id);
+    return id;
+  };
+  const finish = () => st.replace(/<cellXfs count="\d+">([\s\S]*?)<\/cellXfs>/, (all, inner) => `<cellXfs count="${xfs.length + added.length}">${inner}${added.join("")}</cellXfs>`);
+  return { variant, finish };
+}
+function paintYellow(xml, addrs, styler){
+  addrs.forEach(a => {
+    xml = replaceCell(xml, a, (old, s) => {
+      const id = styler.variant(s);
+      if(!old) return `<c r="${a}" s="${id}"/>`;
+      const open = old.match(/^<c[^>]*?\/?>/)[0];
+      return setAttr(open, "s", String(id)) + old.slice(open.length);
+    });
+  });
+  return xml;
+}
+
+/* 列を隠す（<col> の範囲を分ける） */
+function hideCols(xml, cols){
+  if(!cols.length) return xml;
+  const hide = new Set(cols);
+  const m = /<cols>([\s\S]*?)<\/cols>/.exec(xml);
+  let list = m ? (m[1].match(/<col\s[^>]*\/>/g) || []) : [];
+  const out = [];
+  list.forEach(t => {
+    const lo = Number(getAttr(t, "min")), hi = Number(getAttr(t, "max"));
+    let start = lo;
+    for(let c = lo; c <= hi + 1; c++){
+      const boundary = c > hi || hide.has(c) !== hide.has(start);
+      if(boundary){
+        let seg = setAttr(setAttr(t, "min", String(start)), "max", String(c - 1));
+        seg = hide.has(start) ? setAttr(seg, "hidden", "1") : delAttr(seg, "hidden");
+        out.push({ min: start, xml: seg });
+        start = c;
+      }
+    }
+  });
+  cols.forEach(c => {
+    if(!out.some(o => Number(getAttr(o.xml, "min")) <= c && c <= Number(getAttr(o.xml, "max")))) out.push({ min: c, xml: `<col min="${c}" max="${c}" width="0" hidden="1" customWidth="1"/>` });
+  });
+  out.sort((a, b) => a.min - b.min);
+  const block = `<cols>${out.map(o => o.xml).join("")}</cols>`;
+  if(m) return xml.replace(/<cols>[\s\S]*?<\/cols>/, block);
+  return xml.replace("<sheetData", block + "<sheetData");
+}
+/* 行の表示・非表示 */
+function setRowsHidden(xml, rows, hidden){
+  rows.forEach(r => {
+    xml = ensureRow(xml, r);
+    const R = findRow(xml, r);
+    const open = hidden ? setAttr(R.open, "hidden", "1") : delAttr(R.open, "hidden");
+    xml = xml.slice(0, R.start) + open + xml.slice(R.start + R.open.length);
+  });
+  return xml;
+}
+
+/* 枠の文と位置 */
+function rewriteTextBox(drawingXml, name, text, topRow){
+  const anchors = drawingXml.split(/(?=<xdr:twoCellAnchor)/);
+  const idx = anchors.findIndex(a => a.startsWith("<xdr:twoCellAnchor") && new RegExp(`<xdr:cNvPr [^>]*name="${xmlEsc(name)}"`).test(a));
+  if(idx < 0) throw shapeError(`文字の枠「${name}」`);
+  let a = anchors[idx];
+  const fromRow = Number((/<xdr:from>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>/.exec(a) || [])[1]);
+  const toRow = Number((/<xdr:to>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>/.exec(a) || [])[1]);
+  a = a.replace(/(<xdr:from>[\s\S]*?<xdr:row>)\d+(<\/xdr:row>)/, `$1${topRow}$2`)
+       .replace(/(<xdr:to>[\s\S]*?<xdr:row>)\d+(<\/xdr:row>)/, `$1${topRow + (toRow - fromRow)}$2`);
+  const body = /<xdr:txBody>([\s\S]*?)<\/xdr:txBody>/.exec(a);
+  if(!body) throw shapeError(`文字の枠「${name}」`);
+  const endPr = /<a:endParaRPr([^>]*?)(?:\/>|>([\s\S]*?)<\/a:endParaRPr>)/.exec(body[1]);
+  const rPr = /<a:rPr([^>]*?)(?:\/>|>([\s\S]*?)<\/a:rPr>)/.exec(body[1]);
+  const src = endPr || rPr;
+  const attrs = src ? src[1] : "", inner = src && src[2] ? src[2] : "";
+  const runPr = inner ? `<a:rPr${attrs}>${inner}</a:rPr>` : `<a:rPr${attrs}/>`;
+  const endP = inner ? `<a:endParaRPr${attrs}>${inner}</a:endParaRPr>` : `<a:endParaRPr${attrs}/>`;
+  const head = body[1].slice(0, body[1].search(/<a:p[\s>]/) < 0 ? body[1].length : body[1].search(/<a:p[\s>]/));
+  const lines = String(text || "").split("\n");
+  const paras = lines.map(l => l === "" ? `<a:p>${endP}</a:p>` : `<a:p><a:r>${runPr}<a:t>${xmlEsc(l)}</a:t></a:r></a:p>`).join("");
+  a = a.replace(/<xdr:txBody>[\s\S]*?<\/xdr:txBody>/, `<xdr:txBody>${head}${paras}</xdr:txBody>`);
+  anchors[idx] = a;
+  return anchors.join("");
+}
+
+/* calcChain を消し、開くときに全部計算する */
+function forceRecalc(z, XLSX){
+  const cc = XLSX.CFB.find(z, "/xl/calcChain.xml");
+  if(cc) XLSX.CFB.utils.cfb_del(z, "/xl/calcChain.xml");
+  const rels = zipPart(z, XLSX, "xl/_rels/workbook.xml.rels");
+  zipSet(z, XLSX, "xl/_rels/workbook.xml.rels", rels.replace(/<Relationship\s[^>]*calcChain[^>]*\/>/g, ""));
+  const ct = zipPart(z, XLSX, "[Content_Types].xml");
+  zipSet(z, XLSX, "[Content_Types].xml", ct.replace(/<Override\s[^>]*calcChain[^>]*\/>/g, ""));
+  let wb = zipPart(z, XLSX, "xl/workbook.xml");
+  if(/<calcPr[\s/>]/.test(wb)) wb = wb.replace(/<calcPr[^>]*?\/?>/, t => setAttr(t, "fullCalcOnLoad", "1"));
+  else wb = wb.replace(/(<extLst>|<\/workbook>)/, `<calcPr fullCalcOnLoad="1"/>$1`);
+  zipSet(z, XLSX, "xl/workbook.xml", wb);
+}
+
+/* 見本の xlsx のバイト列に plan を書き込む。戻り値 {ok:true, bytes} か {ok:false, message} */
+function fillInternalTemplate(zipBytes, plan, XLSX){
+  const L = INTERNAL_SHEET_LAYOUT;
+  const b = zipBytes instanceof Uint8Array ? zipBytes : new Uint8Array(zipBytes);
+  if(!(b[0] === 0x50 && b[1] === 0x4B)) return { ok: false, message: "見本の Excel を読めません（パスワード付きのまま、または xlsx ではありません）" };
+  try{
+    const z = XLSX.CFB.read(b, { type: "array" });
+    const trialPath = sheetPath(z, XLSX, L.trialSheet);
+    const quotePath = sheetPath(z, XLSX, L.quoteSheet);
+    if(!trialPath || !zipPart(z, XLSX, trialPath)) throw shapeError(`「${L.trialSheet}」シート`);
+    if(!quotePath || !zipPart(z, XLSX, quotePath)) throw shapeError(`「${L.quoteSheet}」シート`);
+    let trial = zipPart(z, XLSX, trialPath), quote = zipPart(z, XLSX, quotePath);
+
+    // 見出しの確かめ
+    const sst = sharedStrings(z, XLSX);
+    L.checks.forEach(ch => {
+      const R = findRow(trial, splitAddr(ch.cell).row);
+      const c = R && cellsOf(R.body).find(x => x.addr === ch.cell);
+      let text = "";
+      if(c){
+        if(/\st="s"/.test(c.xml.match(/^<c[^>]*>/)[0])) text = sst[Number((/<v>(\d+)<\/v>/.exec(c.xml) || [])[1])] || "";
+        else text = xmlUnesc((c.xml.match(/<t[^>]*>([\s\S]*?)<\/t>/) || c.xml.match(/<v>([\s\S]*?)<\/v>/) || [, ""])[1]);
+      }
+      if(!text.includes(ch.includes)) throw shapeError(`${ch.sheet}の${ch.cell}に「${ch.includes}」`);
+    });
+
+    // 枠のある drawing
+    const tRels = zipPart(z, XLSX, relsOf(trialPath));
+    const drawId = (/<drawing r:id="([^"]+)"/.exec(trial) || [])[1];
+    const drawTarget = tRels && drawId ? relTarget(tRels, drawId) : null;
+    const drawPath = drawTarget ? resolveTarget(trialPath.slice(0, trialPath.lastIndexOf("/")), drawTarget) : null;
+    const drawing = drawPath ? zipPart(z, XLSX, drawPath) : null;
+    if(!drawing) throw shapeError(`文字の枠「${L.textBoxName}」`);
+    const newDrawing = rewriteTextBox(drawing, L.textBoxName, plan.boxText, plan.boxTopRow);
+
+    trial = writeCells(trial, plan.trialCells);
+    const styler = makeYellowStyler(zipPart(z, XLSX, "xl/styles.xml"));
+    trial = paintYellow(trial, plan.yellow, styler);
+    trial = hideCols(trial, plan.hiddenTrialCols);
+    quote = writeCells(quote, plan.quoteCells);
+    quote = setRowsHidden(quote, plan.hiddenQuoteRows, true);
+    quote = setRowsHidden(quote, plan.shownQuoteRows, false);
+
+    zipSet(z, XLSX, trialPath, trial);
+    zipSet(z, XLSX, quotePath, quote);
+    zipSet(z, XLSX, drawPath, newDrawing);
+    zipSet(z, XLSX, "xl/styles.xml", styler.finish());
+    forceRecalc(z, XLSX);
+    const out = XLSX.CFB.write(z, { fileType: "zip", type: "array", compression: true });
+    return { ok: true, bytes: out instanceof Uint8Array ? out : new Uint8Array(out) };
+  }catch(e){
+    if(e instanceof TemplateShapeError) return { ok: false, message: e.message };
+    return { ok: false, message: "見本の Excel を書き換えられませんでした：" + (e && e.message ? e.message : e) };
+  }
+}
+
 if(typeof module !== "undefined" && module.exports){
-  module.exports = { roundToStep, centerIndexFor, indexHeaderPlan, INTERNAL_SHEET_LAYOUT, planInternalSheet };
+  module.exports = { roundToStep, centerIndexFor, indexHeaderPlan, INTERNAL_SHEET_LAYOUT, planInternalSheet, fillInternalTemplate };
 }
