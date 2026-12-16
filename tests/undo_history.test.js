@@ -102,3 +102,25 @@ test("戻しても見積書の id は変わらず、同じ入れ物のまま", (
   assert.equal(q.id, "q1");
   assert.equal("theme" in q, false);
 });
+
+test("ensure：開いている見積書の中身が控えと違えば控えを消す（別のタブ・自動取込で変わった時）", () => {
+  const h = loadHistory()(30); const q = sampleQuote();
+  h.ensure(q);
+  q.items[0].unitPrice = 3200; h.record(q);
+  h.ensure(q);                       // 自分の変更だけなら消さない
+  assert.equal(h.canUndo(), true);
+  const other = JSON.parse(JSON.stringify(q)); other.theme = "他のタブで入力";
+  h.ensure(other);                   // 中身が違う（別のオブジェクトに入れ替わった）
+  assert.equal(h.canUndo(), false);
+  assert.equal(h.quoteId, "q1");
+});
+
+test("ensure：別の見積書なら控えを消す", () => {
+  const h = loadHistory()(30); const q = sampleQuote();
+  h.ensure(q);
+  q.items[0].unitPrice = 3200; h.record(q);
+  const q2 = sampleQuote(); q2.id = "q2";
+  h.ensure(q2);
+  assert.equal(h.canUndo(), false);
+  assert.equal(h.quoteId, "q2");
+});

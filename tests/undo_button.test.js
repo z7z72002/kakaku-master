@@ -20,6 +20,7 @@ function loadApp() {
   t.Store.save = () => {};
   t.App.render = () => {};
   t.toasts = [];
+  t.document = el;
   try { ctx.__setToast(m => t.toasts.push(m)); } catch (e) { /* toast が const の時はそのまま */ }
   return t;
 }
@@ -87,4 +88,49 @@ test("打つたびに保存する欄は「どの欄か」の印を付けて touc
 
 test("キャッシュ対策：app.js?v=20261216d", () => {
   assert.match(HTML, /js\/app\.js\?v=20261216d/);
+});
+
+test("左のメニューなどで一覧へ移ると控えが消え、開き直しても戻れない", () => {
+  const t = loadApp(); const q = addQuote(t, "q1");
+  open(t, q);
+  q.items[0].unitPrice = 3200; t.ViewEditor.touch(q, "item:0:unitPrice");
+  t.App.go("quotes");
+  assert.equal(t.ViewEditor.undoHistory.canUndo(), false);
+  assert.match(undoBtn(open(t, q)), /disabled/);
+});
+
+test("別のタブで見積書が変わって描き直したら控えが消える（相手の変更を消さない）", () => {
+  const t = loadApp(); const q = addQuote(t, "q1");
+  open(t, q);
+  q.items[0].unitPrice = 3200; t.ViewEditor.touch(q, "item:0:unitPrice");
+  const idx = t.Store.data.quotes.findIndex(x => x.id === "q1");
+  const fromOther = JSON.parse(JSON.stringify(q)); fromOther.theme = "他のタブで入力";
+  t.Store.data.quotes[idx] = fromOther;
+  assert.match(undoBtn(open(t, fromOther)), /disabled/);
+  assert.equal(t.ViewEditor.undoHistory.canUndo(), false);
+});
+
+test("検印済みの見積書では元に戻すは何もしない", () => {
+  const t = loadApp(); const q = addQuote(t, "q1");
+  open(t, q);
+  q.items[0].unitPrice = 3200; t.ViewEditor.touch(q, "item:0:unitPrice");
+  q.seals[0] = { name: "検", dept: "", sealedAt: "2026-12-16T00:00:00.000Z" };   // touch を通らずに検印が付いた場合
+  t.ViewEditor.undo(q);
+  assert.equal(q.items[0].unitPrice, 3200);
+  assert.ok(q.seals[0]);
+});
+
+test("打っている間（描き直しの無い間）も、保存のたびにボタンが押せるようになる", () => {
+  const t = loadApp(); const q = addQuote(t, "q1");
+  open(t, q);
+  const btn = { disabled: true };
+  t.document.getElementById = id => (id === "btn-undo" ? btn : null);
+  q.items[0].unitPrice = 3; t.ViewEditor.touch(q, "item:0:unitPrice");
+  assert.equal(btn.disabled, false);
+  t.ViewEditor.undoHistory.reset(q); t.ViewEditor.touch(q, "item:0:unitPrice");   // 変化なし → 押せない
+  assert.equal(btn.disabled, true);
+});
+
+test("ボタンを押しても入力欄からカーソルを外さない（欄を離れた時の自動計算でクリックが消えないように）", () => {
+  assert.ok(/undoBtn\.addEventListener\("mousedown", e=> e\.preventDefault\(\)\)/.test(SRC), "btn-undo の mousedown で preventDefault していない");
 });

@@ -1895,6 +1895,7 @@ const App = {
 
   go(view, opts){
     this.view = view;
+    if(view !== "editor") ViewEditor.undoHistory.reset(null);   // 編集画面を離れたら「元に戻す」の控えを消す（2026-12-16）
     if(opts && opts.quoteId !== undefined) this.editingQuoteId = opts.quoteId;
     if(view === "quotes") ViewQuotes.showTrash = false;
     document.querySelectorAll(".nav-btn").forEach(b=> b.classList.toggle("active", b.dataset.view===view));
@@ -4295,7 +4296,12 @@ function createUndoHistory(limit = 30){
       last = prev; lastKey = null; lastSeals = sealsOf(q);
       return true;
     },
-    canUndo(){ return stack.length > 0; }
+    canUndo(){ return stack.length > 0; },
+    // 描き直す時に呼ぶ：別の見積書、または中身が控えの最後と違う（別のタブ・自動取込で入れ替わった）時は控えを消す
+    ensure(q){
+      if(!q){ this.reset(null); return; }
+      if(this.quoteId !== q.id || last === null || snap(q) !== last) this.reset(q);
+    }
   };
 }
 
@@ -4330,7 +4336,7 @@ const ViewEditor = {
   render(){
     const q = this.getQuote();
     if(!q){ App.view="quotes"; return ViewQuotes.render(); }
-    if(this.undoHistory.quoteId !== q.id) this.undoHistory.reset(q);   // 別の見積書を開いたら控えを消す
+    this.undoHistory.ensure(q);   // 別の見積書を開いた・別のタブや自動取込で中身が変わった時は控えを消す
     const locked = this.isLocked(q);
     const s = Store.data.settings;
 
@@ -4502,9 +4508,16 @@ const ViewEditor = {
     document.getElementById("preview-inner").innerHTML = this.previewHtml(q, s);
   },
 
-  touch(q, groupKey){ q.updatedAt = new Date().toISOString(); Store.save(); this.undoHistory.record(q, groupKey); },
+  touch(q, groupKey){
+    q.updatedAt = new Date().toISOString(); Store.save();
+    this.undoHistory.record(q, groupKey);
+    // 打っている間は描き直さないので、「↶ 元に戻す」の押せる・押せないだけここで直す
+    const undoBtn = document.getElementById("btn-undo");
+    if(undoBtn) undoBtn.disabled = !this.undoHistory.canUndo() || this.isLocked(q);
+  },
   // 「↶ 元に戻す」：1つ前の状態に書き戻して保存し、描き直す（2026-12-16）
   undo(q){
+    if(this.isLocked(q)) return;   // 検印済みは戻さない
     if(!this.undoHistory.undo(q)) return;
     q.updatedAt = new Date().toISOString();
     Store.save();
@@ -4551,7 +4564,11 @@ const ViewEditor = {
       App.go("quotes");
     });
     const undoBtn = document.getElementById("btn-undo");
-    if(undoBtn) undoBtn.addEventListener("click", ()=> this.undo(q));
+    if(undoBtn){
+      // 押した時に入力欄からカーソルを外さない（外れると欄を離れた時の自動計算で画面が描き直され、クリックが消えるため）
+      undoBtn.addEventListener("mousedown", e=> e.preventDefault());
+      undoBtn.addEventListener("click", ()=> this.undo(q));
+    }
     document.getElementById("btn-print-quote").addEventListener("click", ()=> this.printQuote(q, {includeTrial:false}));
     document.getElementById("btn-print-quote-trial").addEventListener("click", ()=> this.printQuote(q, {includeTrial:true}));
     const attachBtn = document.getElementById("btn-attach-reply");
