@@ -78,3 +78,27 @@ test("planInternalSheet に渡す costFor は原価リスト、無ければ manu
   assert.equal(d.settings, t.Store.data.settings);
   assert.equal(d.priceAt(800, 0.85, 16) > 0, true);
 });
+
+test("出力ボタンの流れ（exportInternalSheet）：見本を読み、書き込んだ xlsx をダウンロードする", async () => {
+  const { XLSX, miniTemplate, part } = require("./helpers/mini_template.js");
+  const noop = () => {};
+  const el = { addEventListener: noop, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({ style: {} }), body: { appendChild: noop } };
+  const ctx = { document: el, localStorage: { getItem: () => null, setItem: noop }, indexedDB: {}, navigator: {}, console, setTimeout, clearTimeout, Blob: function () {}, URL: {},
+    XLSX, TextEncoder, TextDecoder, Uint8Array };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "js", "internal_sheet.js"), "utf8"), ctx);
+  vm.runInContext(SRC + ";this.__t={Store,defaultData};", ctx);
+  ctx.__t.Store.data = ctx.__t.defaultData();
+  ctx.__t.Store.data.products = [{ code: "EC-TEST-0001", costPerKg: 800 }];
+  const saved = [];
+  ctx.loadTemplateHandle = async () => ({ name: "見本.xlsx" });
+  ctx.readTemplateBytes = async () => miniTemplate();
+  ctx.downloadFile = (name, bytes) => saved.push({ name, bytes });
+  const q = { date: "2026-12-16", customerCompany: "サンプル塗料株式会社", customerPerson: "山田", theme: "", trialSheetNote: "",
+    items: [{ code: "EC-TEST-0001", name: "テスト", capacity: 16, unit: "Kg", unitPrice: 30620 }] };
+  const name = await vm.runInContext("exportInternalSheet", ctx)(q);
+  assert.equal(name, "20261216_サンプル塗料株式会社_EC-TEST-0001_社内用見積シート.xlsx");
+  assert.equal(saved.length, 1);
+  assert.match(part(saved[0].bytes, "xl/worksheets/sheet2.xml"), /<c r="P7"[^>]*><v>30620<\/v><\/c>/);
+});
