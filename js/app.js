@@ -4301,6 +4301,7 @@ function createUndoHistory(limit = 30){
 
 const ViewEditor = {
   candidateModalCtx: null,
+  undoHistory: createUndoHistory(30),   // 「↶ 元に戻す」の控え（開いている見積書の分だけ）
   previewMode: "quote",
 
   getQuote(){ return Store.data.quotes.find(q=>q.id===App.editingQuoteId); },
@@ -4329,6 +4330,7 @@ const ViewEditor = {
   render(){
     const q = this.getQuote();
     if(!q){ App.view="quotes"; return ViewQuotes.render(); }
+    if(this.undoHistory.quoteId !== q.id) this.undoHistory.reset(q);   // 別の見積書を開いたら控えを消す
     const locked = this.isLocked(q);
     const s = Store.data.settings;
 
@@ -4384,6 +4386,7 @@ const ViewEditor = {
         </div>
         <div class="btn-row">
           <button class="btn ghost" id="btn-back">← 一覧に戻る</button>
+          <button class="btn" id="btn-undo" title="1つ前の状態に戻します（最大30回）" ${(!this.undoHistory.canUndo() || locked) ? "disabled" : ""}>↶ 元に戻す</button>
           <button class="btn primary" id="btn-print-quote">🖨 ①見積書を印刷/PDF保存</button>
           <button class="btn primary" id="btn-print-quote-trial">🖨 ②見積書＋新試算表を印刷/PDF保存</button>
           ${q.sourceMail ? `<button class="btn" id="btn-copy-reply" title="お客様への返信メールの文面をコピーします（「武蔵塗料の　　です」にお名前を入れてお使いください）">✉ 返信文をコピー</button>` : ""}
@@ -4499,7 +4502,15 @@ const ViewEditor = {
     document.getElementById("preview-inner").innerHTML = this.previewHtml(q, s);
   },
 
-  touch(q){ q.updatedAt = new Date().toISOString(); Store.save(); },
+  touch(q, groupKey){ q.updatedAt = new Date().toISOString(); Store.save(); this.undoHistory.record(q, groupKey); },
+  // 「↶ 元に戻す」：1つ前の状態に書き戻して保存し、描き直す（2026-12-16）
+  undo(q){
+    if(!this.undoHistory.undo(q)) return;
+    q.updatedAt = new Date().toISOString();
+    Store.save();
+    App.render();
+    toast("1つ前に戻しました");
+  },
   /* 「価格候補から選ぶ」を選んだ時。描画と同じ itemCandidateList から選ぶ（別の入り目から計算した候補が先頭に入るため。2026-12-09） */
   bindCandSelect(candSelect, q, i){
     candSelect.addEventListener("change", ()=>{
@@ -4535,7 +4546,12 @@ const ViewEditor = {
     if(!q) return;
     const locked = this.isLocked(q);
 
-    document.getElementById("btn-back").addEventListener("click", ()=> App.go("quotes"));
+    document.getElementById("btn-back").addEventListener("click", ()=>{
+      this.undoHistory.reset(null);   // 一覧に戻ったら控えを忘れる
+      App.go("quotes");
+    });
+    const undoBtn = document.getElementById("btn-undo");
+    if(undoBtn) undoBtn.addEventListener("click", ()=> this.undo(q));
     document.getElementById("btn-print-quote").addEventListener("click", ()=> this.printQuote(q, {includeTrial:false}));
     document.getElementById("btn-print-quote-trial").addEventListener("click", ()=> this.printQuote(q, {includeTrial:true}));
     const attachBtn = document.getElementById("btn-attach-reply");
@@ -4681,7 +4697,7 @@ const ViewEditor = {
       const el = document.getElementById(id);
       el.addEventListener("input", ()=>{
         q[key] = transform ? transform(el.value) : el.value;
-        this.touch(q);
+        this.touch(q, "field:" + key);
         this.updatePreview();
       });
     };
@@ -4716,7 +4732,7 @@ const ViewEditor = {
     if(toningOffRadio) toningOffRadio.addEventListener("change", ()=>{ if(toningOffRadio.checked) applyToningEnabled(false); });
     document.getElementById("f-freight").addEventListener("input", (e)=>{
       q.freightNotes = e.target.value.split("\n");
-      this.touch(q); this.updatePreview();
+      this.touch(q, "field:freightNotes"); this.updatePreview();
     });
     document.getElementById("f-office").addEventListener("change", (e)=>{
       q.officeIndex = Number(e.target.value);
@@ -4752,7 +4768,7 @@ const ViewEditor = {
               if(unitSelect) unitSelect.value = nu;
             }
           }
-          this.touch(q);
+          this.touch(q, `item:${i}:${f}`);
           this.updatePreview();
           if(f==="unitPrice" || f==="code" || f==="capacity" || f==="unit" || f==="name") this.refreshKgCandidateCells(q);   // 品名で自動で L にした時・単位を変えた時も（最終レビュー I1）
           if(f==="code" || f==="capacity"){
