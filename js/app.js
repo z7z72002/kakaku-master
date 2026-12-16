@@ -355,15 +355,15 @@ const Store = {
 };
 
 /* ---------- 価格計算ロジック（新試算表シートの数式を再現） ---------- */
-// 推奨指数を小数2桁にそろえる。空欄・0・数字でない・小さすぎて5段にならない値（0.15未満）は「推奨なし」（null）
+// 標準指数を小数2桁にそろえる。空欄・0・数字でない・小さすぎて5段にならない値（0.15未満）は「標準指数なし」（null）
 function normalizeRecommendedIndex(v){
   if(v == null || v === "") return null;
   const c = Number(v);
   if(!isFinite(c) || c < 0.15) return null;
   return Math.round(c*100)/100;
 }
-// 指数の5段（小さい順）：真ん中は推奨指数、無ければ0.75。±0.05・±0.10。
-// 1.00以上（利益が出ない）の段は出さず、その分を下にずらしていつも5段にする（推奨0.9 → 0.75〜0.95）（2026-10-21）
+// 指数の5段（小さい順）：真ん中は標準指数、無ければ0.75。±0.05・±0.10。
+// 1.00以上（利益が出ない）の段は出さず、その分を下にずらしていつも5段にする（標準指数0.9 → 0.75〜0.95）（2026-10-21）
 const PRICE_INDEX_STEP_COUNT = 5;
 function priceIndexSteps(recommendedIndex){
   const rec = normalizeRecommendedIndex(recommendedIndex);
@@ -375,7 +375,7 @@ function calcPriceCandidates(costPerKg, settings, recommendedIndex){
   const s = settings;
   const gBase = ((Number(costPerKg)||0) + s.manufacturingCostPerKg) * s.baseContainerKg + s.canFeeBase;
   const hBase = gBase * (1 + s.sgaRate);
-  // 指数は5段：推奨（標準）指数を真ん中に ±0.05・±0.10。推奨が無い製品は0.75を真ん中にする（推奨表示はしない）（2026-10-21）
+  // 指数は5段：標準指数を真ん中に ±0.05・±0.10。標準指数が無い製品は0.75を真ん中にする（標準指数の表示はしない）（2026-10-21）
   const indices = priceIndexSteps(recommendedIndex);
   const rec = normalizeRecommendedIndex(recommendedIndex);
   const isRecommended = idx => rec != null && Math.abs(idx-rec) < 1e-9;
@@ -715,7 +715,7 @@ function noteForChosenCandidate(note, label){
 function lineHintHtml(code){
   const lm = matchLineCode(code, Store.data.lineCodes);
   if(!lm) return "";
-  return `推奨指数 <strong>${lm.newIndex}</strong>（${escapeHtml(lm.name)}・${escapeHtml(lm.code)}）`;
+  return `標準指数 <strong>${lm.newIndex}</strong>（${escapeHtml(lm.name)}・${escapeHtml(lm.code)}）`;
 }
 /* 特価/標準価格マスタでは「0」が「未設定」の意味で使われているため、0円は実際の記録された価格とみなさない */
 function hasRecordedPrice(v){
@@ -740,8 +740,11 @@ function condPriceText(cond){
 }
 function condPriceLabel(cond){ return COND_PRICE_PREFIX + condPriceText(cond); }
 // 以前に作った見積書・自動処理が書いた古い表記「条件付き価格（○○）」も、表示するときに新しい表記にする
+// 呼び名を「推奨指数」から「標準指数」に変えた（2026-12-16）。保存済みの古いラベルも新しい呼び名で表示する
+const OLD_RECOMMENDED_LABEL = /（推奨・新指数）|推奨（新指数）/g;
 function displayCandidateLabel(label){
   return String(label || "")
+    .replace(OLD_RECOMMENDED_LABEL, "（標準指数）")
     .replace(/^条件付き価格（(.*)）$/, (m, c)=> condPriceLabel(c))
     .replace(/^条件付き（旧特価15%UP済み価格）/, COND_PRICE_PREFIX);
 }
@@ -2448,7 +2451,7 @@ function buildQuoteItemsFromMail(code, name, client, kgs, un){
       all[bucket].slice().sort((x, y)=> (y.recommended - x.recommended) || (x.index - y.index)).forEach(c=>{
         const approval = approvalLevel(c.index, s);
         let label = `原価${cost}円/kg×指数${c.index}`;
-        if(c.recommended) label += "（推奨・新指数）";
+        if(c.recommended) label += "（標準指数）";
         if(approval) label += `【${approval}】`;
         if(minPrice && c.price < minPrice) label += `【最低価格${minPrice}円未満】`;
         cands.push({ label, price: c.price });
@@ -3498,7 +3501,7 @@ const ViewLineCodes = {
       <div class="page-header">
         <div>
           <h1>指数・最低価格</h1>
-          <div class="sub">ラインコード（品番の先頭部分）ごとの推奨指数（新指数）と最低価格です。単価候補の第一候補選定に使われます（全 ${Store.data.lineCodes.length} 件）</div>
+          <div class="sub">ラインコード（品番の先頭部分）ごとの標準指数（新指数）と最低価格です。単価候補の第一候補選定に使われます（全 ${Store.data.lineCodes.length} 件）</div>
         </div>
         <div class="btn-row">
           <button class="btn" id="btn-export-xlsx" title="今の検索条件に合う行だけを Excel に書き出します">Excelで書き出す（検索結果のみ）</button>
@@ -3518,7 +3521,7 @@ const ViewLineCodes = {
           <button class="btn small" id="btn-add-lc"${locked?" disabled":""}>＋ 1件追加</button>
         </div>
         <div class="format-help">
-          品番の先頭がラインコードと一致する製品について、最も長く一致したラインコードの新指数を単価候補の第一候補（推奨）として提示します。4kgの最低価格は「設定」画面の共通値を使用します。
+          品番の先頭がラインコードと一致する製品について、最も長く一致したラインコードの新指数を単価候補の第一候補（標準指数）として提示します。4kgの最低価格は「設定」画面の共通値を使用します。
         </div>
       </div>
 
@@ -4029,7 +4032,7 @@ function buildTrialSheetGroups(quote, settings){
     const product = Store.data.products.find(p=>p.code.trim()===code);
     const manualCostItem = groupItems.find(it=>it.manualCostPerKg!==undefined && it.manualCostPerKg!=="");
     const realCost = product ? (Number(product.costPerKg)||0) : (manualCostItem ? (Number(manualCostItem.manualCostPerKg)||0) : 0);
-    // 指数は品番ごとの5段（推奨指数があれば真ん中に、無ければ0.75）。見出しもこの5段にする（2026-10-21）
+    // 指数は品番ごとの5段（標準指数があれば真ん中に、無ければ0.75）。見出しもこの5段にする（2026-10-21）
     const lineMatchIdx = matchLineCode(code, Store.data.lineCodes);
     const recIdx = normalizeRecommendedIndex(lineMatchIdx ? lineMatchIdx.newIndex : null);
     const candReal = calcPriceCandidates(realCost, s, recIdx);
@@ -4062,7 +4065,7 @@ function buildTrialSheetGroups(quote, settings){
     ];
 
     // 備考欄：各品番ごとに実際に選んだ指数（設定指数）と、硬化剤/シンナーで参考にした既存の特価情報を自動で記載する
-    // 推奨指数は備考欄には出さず、試算表内の別枠（推奨指数一覧）にまとめる
+    // 標準指数は備考欄には出さず、試算表内の別枠（標準指数一覧）にまとめる
     const refLines = [];
     const lineMatch = matchLineCode(code, Store.data.lineCodes);
     groupItems.forEach(it=>{
@@ -4079,7 +4082,7 @@ function buildTrialSheetGroups(quote, settings){
       indices: priceIndexSteps(recIdx),
       note: product ? (product.note||"") : (first.note||""),
       refLines,
-      recommendedIndexNote: lineMatch ? `${code}：推奨指数 ${lineMatch.newIndex}（${lineMatch.code}／${lineMatch.name}）` : null,
+      recommendedIndexNote: lineMatch ? `${code}：標準指数 ${lineMatch.newIndex}（${lineMatch.code}／${lineMatch.name}）` : null,
       capsCountPerType: presentCaps.length,
       rows
     };
@@ -4154,7 +4157,7 @@ function renderTrialSheetHTML(quote, settings){
         if(!idxNotes.length) return "";
         return `
       <div class="ts-recidx-box">
-        <div class="ts-recidx-title">推奨指数</div>
+        <div class="ts-recidx-title">標準指数</div>
         <div class="ts-recidx-list">${idxNotes.map(t=>`<div class="ts-recidx-item">${escapeHtml(t)}</div>`).join("")}</div>
       </div>`;
       })()}
@@ -4171,304 +4174,86 @@ function renderTrialSheetHTML(quote, settings){
     </div>`;
 }
 
-/* ==========================================================
-   Excel出力（見積書・新試算表を、印刷/PDFと同じ内容で .xlsx にする）
-   書式（罫線・セル結合・金額書式・画像）が必要なため ExcelJS を使う。
-   1MB近いライブラリなので、ボタンを押した時に初めて読み込む。
-   ========================================================== */
-let _excelJsPromise = null;
-function loadExcelJS(){
-  if(window.ExcelJS) return Promise.resolve(window.ExcelJS);
-  if(!_excelJsPromise){
-    _excelJsPromise = new Promise((resolve, reject)=>{
-      const sc = document.createElement("script");
-      sc.src = "lib/exceljs.min.js";
-      sc.onload = ()=> window.ExcelJS ? resolve(window.ExcelJS) : reject(new Error("Excel出力用のライブラリを読み込めませんでした"));
-      sc.onerror = ()=>{ _excelJsPromise = null; reject(new Error("Excel出力用のライブラリ（lib/exceljs.min.js）を読み込めませんでした")); };
-      document.head.appendChild(sc);
-    });
+/* ---------- 社内用の見積シート出力（2026-12-16）----------
+   共有フォルダの見本の Excel（見積書・試算表のブック）を読むだけで開き、決まったセルに値を書いた
+   新しい xlsx をダウンロードする。見本は IndexedDB にファイルハンドルとして覚える。見本には書き込まない。
+   書き込む内容・XML の書き換えは js/internal_sheet.js（planInternalSheet・fillInternalTemplate）。 */
+const INTERNAL_SHEET_TEMPLATE_KEY = "internalSheetTemplate";
+async function saveTemplateHandle(handle){
+  const db = await openHandleDb();
+  return new Promise((resolve, reject)=>{
+    const tx = db.transaction(DIR_HANDLE_STORE, "readwrite");
+    tx.objectStore(DIR_HANDLE_STORE).put(handle, INTERNAL_SHEET_TEMPLATE_KEY);
+    tx.oncomplete = ()=> resolve();
+    tx.onerror = ()=> reject(tx.error);
+  });
+}
+async function loadTemplateHandle(){
+  const db = await openHandleDb();
+  return new Promise((resolve, reject)=>{
+    const tx = db.transaction(DIR_HANDLE_STORE, "readonly");
+    const req = tx.objectStore(DIR_HANDLE_STORE).get(INTERNAL_SHEET_TEMPLATE_KEY);
+    req.onsuccess = ()=> resolve(req.result || null);
+    req.onerror = ()=> reject(req.error);
+  });
+}
+async function pickTemplateHandle(){
+  const [handle] = await window.showOpenFilePicker({
+    types: [{ description: "社内用見積シートの見本（Excel）", accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] } }]
+  });
+  await saveTemplateHandle(handle);
+  return handle;
+}
+/* 見本のバイト列。パスワード付き（先頭が D0 CF 11 E0）なら復号する */
+async function readTemplateBytes(handle){
+  const opts = { mode: "read" };
+  if((await handle.queryPermission(opts)) !== "granted" && (await handle.requestPermission(opts)) !== "granted"){
+    throw new Error("見本の Excel を読む許可がありません");
   }
-  return _excelJsPromise;
+  const file = await handle.getFile();
+  const buf = await file.arrayBuffer();
+  const b = new Uint8Array(buf);
+  if(b[0] === 0xD0 && b[1] === 0xCF && b[2] === 0x11 && b[3] === 0xE0) return new Uint8Array(await decryptProtectedXlsx(buf));
+  return b;
 }
-
-// 検印（丸印）を画像にする。画面・印刷の qs-seal-stamp と同じ「部署／日付／氏名」の3段。
-function sealPngDataUrl(seal, px){
-  px = px || 160;
-  const cv = document.createElement("canvas");
-  cv.width = cv.height = px;
-  const g = cv.getContext("2d");
-  const c = px / 2, r = px / 2 - px * 0.04;
-  g.fillStyle = "#fff"; g.fillRect(0, 0, px, px);
-  g.strokeStyle = "#000"; g.lineWidth = px * 0.035;
-  g.beginPath(); g.arc(c, c, r, 0, Math.PI * 2); g.stroke();
-  g.lineWidth = px * 0.014;
-  [px * 0.37, px * 0.63].forEach(y=>{
-    const dx = Math.sqrt(r * r - (y - c) * (y - c));
-    g.beginPath(); g.moveTo(c - dx, y); g.lineTo(c + dx, y); g.stroke();
-  });
-  const font = '"Yu Gothic","MS PGothic",sans-serif';
-  g.fillStyle = "#000"; g.textAlign = "center"; g.textBaseline = "middle";
-  g.font = `bold ${px * 0.17}px ${font}`; g.fillText(seal.dept || "", c, px * 0.24);
-  g.font = `bold ${px * 0.13}px ${font}`; g.fillText(formatDateDots(seal.sealedAt), c, px * 0.5);
-  g.font = `bold ${px * 0.2}px ${font}`; g.fillText(seal.name || "", c, px * 0.78);
-  return cv.toDataURL("image/png");
-}
-
-const XL_FONT = "ＭＳ Ｐ明朝";
-const XL_YEN = '"¥"#,##0';
-function xlCell(ws, row, col, value, opt){
-  opt = opt || {};
-  const cell = ws.getCell(row, col);
-  cell.value = value;
-  cell.font = { name: XL_FONT, size: opt.size || 10.5, bold: !!opt.bold, color: opt.color ? { argb: opt.color } : undefined };
-  cell.alignment = { vertical: opt.v || "middle", horizontal: opt.h || "left", wrapText: opt.wrap !== false };
-  if(opt.numFmt) cell.numFmt = opt.numFmt;
-  return cell;
-}
-// 範囲の外枠（と必要なら内側の罫線）を引く。結合セルにも各セルへ罫線を付けないと欠けるため1セルずつ設定する。
-function xlBox(ws, r1, c1, r2, c2, outer, inner){
-  for(let r = r1; r <= r2; r++){
-    for(let c = c1; c <= c2; c++){
-      const cell = ws.getCell(r, c);
-      const b = Object.assign({}, cell.border || {});
-      if(inner){ b.top = b.top || inner; b.bottom = b.bottom || inner; b.left = b.left || inner; b.right = b.right || inner; }
-      if(r === r1) b.top = outer;
-      if(r === r2) b.bottom = outer;
-      if(c === c1) b.left = outer;
-      if(c === c2) b.right = outer;
-      cell.border = b;
-    }
-  }
-}
-function xlMerge(ws, r1, c1, r2, c2){ if(r1 !== r2 || c1 !== c2) ws.mergeCells(r1, c1, r2, c2); }
-function xlImage(wb, dataUrl){ return wb.addImage({ base64: dataUrl.replace(/^data:image\/png;base64,/, ""), extension: "png" }); }
-
-// Excel のセルで文字が何行になるかの見積もり（全角は幅2、半角英数・半角カナは幅1。改行でも行が増える）
-function xlTextLines(text, colWidth){
-  const w = Math.max(1, Number(colWidth) || 1);
-  return String(text||"").split(/\r?\n/).reduce((sum, line)=>{
-    let width = 0;
-    for(const ch of line){ const c = ch.codePointAt(0); width += (c <= 0x7E || (c >= 0xFF61 && c <= 0xFF9F)) ? 1 : 2; }
-    return sum + Math.max(1, Math.ceil(width / w));
-  }, 0) || 1;
-}
-// 品名を縦に結合した span 行の、1行あたりの高さ（品名が収まる高さ。baseHeight を下回らない）
-function xlItemRowHeight(name, span, colWidth, baseHeight){
-  const need = xlTextLines(name, colWidth) * 15 + 5;
-  return Math.max(baseHeight, Math.ceil(need / Math.max(1, span)));
-}
-
-function addQuoteWorksheet(wb, quote, settings){
-  const ws = wb.addWorksheet("見積書", {
-    views: [{ showGridLines: false }],
-    pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0, horizontalCentered: true,
-                 margins: { left: 0.5, right: 0.5, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } }
-  });
-  ws.columns = [{ width: 22 }, { width: 30 }, { width: 14 }, { width: 14 }, { width: 14 }];
-  const thin = { style: "thin" }, medium = { style: "medium" };
-  const office = getOffice(quote, settings);
-  const hasPerson = !!(quote.customerPerson && quote.customerPerson.trim());
-
-  ws.getRow(1).height = 26;
-  ws.addImage(xlImage(wb, LOGO_DATA_URI), { tl: { col: 0, row: 0 }, ext: { width: 133, height: 29 } });
-  xlCell(ws, 2, 5, quote.number || "", { h: "right", size: 10 });
-  ws.getRow(3).height = 34;
-  xlMerge(ws, 3, 1, 3, 4);
-  xlCell(ws, 3, 1, "御　見　積　書", { h: "center", size: 20, bold: true });
-  xlCell(ws, 3, 5, formatDateJp(quote.date), { h: "right", size: 10.5, wrap: false });
-  ws.getRow(4).height = 8;
-
-  xlMerge(ws, 5, 1, 5, 2);
-  xlCell(ws, 5, 1, hasPerson ? quote.customerCompany : `${quote.customerCompany}　御中`, { size: 14 });
-  xlMerge(ws, 5, 3, 5, 5);
-  xlCell(ws, 5, 3, office.name, { h: "right", size: 11, bold: true });
-  xlMerge(ws, 6, 1, 6, 2);
-  if(hasPerson) xlCell(ws, 6, 1, `${quote.customerPerson}　様`, { size: 14 });
-  xlMerge(ws, 6, 3, 8, 5);
-  xlCell(ws, 6, 3, office.address || "", { h: "right", v: "top", size: 9 });
-  [5, 6].forEach(r=> ws.getRow(r).height = 24);
-
-  xlMerge(ws, 9, 1, 9, 5);
-  xlCell(ws, 9, 1, "下記の通り御見積り申し上げます。", { size: 10.5 });
-  ws.getRow(10).height = 8;
-
-  // 摘要欄（テーマ・納期など）と検印欄
-  const meta = [["テーマ/ユーザー名", quote.theme], ["受渡し期日又は納期", quote.deliveryDate], ["受　渡　し　場　所", quote.deliveryPlace],
-                ["御　取　引　方　法", quote.tradeTerms], ["有　効　期　限", quote.validPeriod]];
-  meta.forEach(([label, value], k)=>{
-    const r = 11 + k;
-    ws.getRow(r).height = 19;
-    xlCell(ws, r, 1, label, { size: 10 });
-    xlCell(ws, r, 2, value || "", { size: 10 });
-    [1, 2].forEach(c=> ws.getCell(r, c).border = { bottom: thin });
-  });
-  (quote.seals || [null, null, null]).forEach((seal, k)=>{
-    const col = 3 + k;
-    xlMerge(ws, 11, col, 15, col);
-    xlBox(ws, 11, col, 15, col, thin);
-    if(seal) ws.addImage(xlImage(wb, sealPngDataUrl(seal)), { tl: { col: col - 1 + 0.1, row: 10 + 1.0 }, ext: { width: 72, height: 72 } });
-  });
-  ws.getRow(16).height = 10;
-
-  // 品目表（同じ品番・品名が続く行は、品番・品名のセルを縦に結合する＝画面の rowspan と同じ）
-  const head = ["品　番", "品　名", "容　量", "単　価", "備　考"];
-  head.forEach((t, k)=> xlCell(ws, 17, k + 1, t, { h: "center", bold: true }));
-  ws.getRow(17).height = 20;
-  const items = quote.items || [];
-  let r = 18;
-  for(let i = 0; i < items.length; i++){
-    const it = items[i];
-    let span = 1;
-    while(i + span < items.length && sameQuoteItem(items[i + span], it)) span++;
-    const rowHeight = xlItemRowHeight(quoteCellText(it.name), span, 30, 20);   // 長い品名（ライン名付きなど）が欠けないよう、行を高くする
-    for(let k = 0; k < span; k++){
-      const row = items[i + k];
-      xlCell(ws, r + k, 3, `${row.capacity} ${row.unit || "Kg"}`, { h: "center" });
-      xlCell(ws, r + k, 4, Number(row.unitPrice) || 0, { h: "right", numFmt: XL_YEN });
-      xlCell(ws, r + k, 5, row.note || "", { h: "center", size: 10 });
-      ws.getRow(r + k).height = rowHeight;
-    }
-    xlMerge(ws, r, 1, r + span - 1, 1);
-    xlMerge(ws, r, 2, r + span - 1, 2);
-    xlCell(ws, r, 1, quoteCellText(it.code));
-    xlCell(ws, r, 2, quoteCellText(it.name));
-    r += span;
-    i += span - 1;
-  }
-  const lastRow = Math.max(r - 1, 17);
-  xlBox(ws, 17, 1, lastRow, 5, medium, thin);
-  xlBox(ws, 17, 1, 17, 5, medium);
-
-  // 摘要・調色料・運賃
-  let rr = lastRow + 2;
-  const remarks = [`摘要：${quote.remarks || ""}`,
-                   quote.toningEnabled === false ? "今回は調色料の請求は御座いません" : (quote.toning || ""),
-                   "～運賃について～", ...(quote.freightNotes || [])];
-  remarks.forEach(text=>{
-    xlMerge(ws, rr, 1, rr, 5);
-    xlCell(ws, rr, 1, text, { size: 10 });
-    rr++;
-  });
-  return ws;
-}
-
-function addTrialWorksheet(wb, quote, settings){
-  const s = settings;
-  const groups = buildTrialSheetGroups(quote, settings);
-  const ws = wb.addWorksheet("新試算表", {
-    views: [{ showGridLines: false }],
-    pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0,
-                 margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } }
-  });
-  // 指数の列は品番ごとの5段（見出しは1つ目の品番、2つ目以降は品番の前に「指数」の見出しの行）
-  const headIdx = groups.length ? groups[0].indices : priceIndexSteps(null);
-  const nIdx = PRICE_INDEX_STEP_COUNT;
-  const idxLabels = list=> list.map(v=> Number(v).toFixed(2));
-  const COL = { code: 1, name: 2, costType: 3, cost: 4, mfg: 5, cap: 6, gBase: 7, hBase: 8, idx: 9, decided: 9 + nIdx, note: 10 + nIdx };
-  const lastCol = COL.note;
-  ws.columns = [16, 22, 13, 10, 10, 7, 11, 11, ...Array.from({ length: nIdx }, ()=>10), 11, 28].map(w=>({ width: w }));
-  const thin = { style: "thin" }, medium = { style: "medium" };
-
-  xlMerge(ws, 1, 1, 1, lastCol);
-  xlCell(ws, 1, 1, "販売価格試算表", { h: "center", size: 16, bold: true });
-  ws.getRow(1).height = 28;
-  xlMerge(ws, 2, 1, 2, 6);
-  xlCell(ws, 2, 1, "[販売店]　[担当者宛名]", { color: "FF888888" });
-  xlMerge(ws, 2, lastCol - 2, 2, lastCol);
-  xlCell(ws, 2, lastCol - 2, `試算日　${formatDateJp(quote.date)}`, { h: "right" });
-  xlMerge(ws, 3, 1, 3, lastCol);
-  xlCell(ws, 3, 1, `${quote.customerCompany || ""}${quote.customerPerson ? `　${quote.customerPerson}　様` : ""}${quote.theme ? `　／　ユーザー：${quote.theme}` : ""}`, { size: 12 });
-
-  const headRow = 5;
-  const heads = ["品番", "品名", "原価の種類", "k原価", "製造コスト", "入目", "売上原価", `×販管費${Math.round(s.sgaRate * 100)}%`,
-                 ...idxLabels(headIdx), "決定価格", "備考"];
-  heads.forEach((t, k)=> xlCell(ws, headRow, k + 1, t, { h: "center", bold: true, size: 9.5 }));
-  ws.getRow(headRow).height = 22;
-
-  let r = headRow + 1;
-  groups.forEach((g, gi)=>{
-    if(gi > 0){
-      xlMerge(ws, r, 1, r, COL.hBase);
-      xlCell(ws, r, 1, "指数", { h: "right", bold: true, size: 9.5 });
-      idxLabels(g.indices).forEach((v, k)=> xlCell(ws, r, COL.idx + k, v, { h: "center", bold: true, size: 9.5 }));
-      ws.getRow(r).height = 18;
-      r++;
-    }
-    const total = g.rows.length;
-    const rowHeight = xlItemRowHeight(g.name, total, 22, 18);   // 長い品名（ライン名付きなど）が欠けないよう、行を高くする
-    g.rows.forEach((row, i)=>{
-      const rowNo = r + i;
-      ws.getRow(rowNo).height = rowHeight;
-      if(i === 0 || i === g.capsCountPerType){
-        xlMerge(ws, rowNo, COL.costType, rowNo + g.capsCountPerType - 1, COL.costType);
-        xlCell(ws, rowNo, COL.costType, row.costType, { h: "center", size: 9.5 });
-      }
-      xlCell(ws, rowNo, COL.cost, Number(row.costPerKg) || 0, { h: "right", numFmt: XL_YEN, size: 9.5 });
-      xlCell(ws, rowNo, COL.mfg, Number(row.manufacturingCost) || 0, { h: "right", numFmt: XL_YEN, size: 9.5 });
-      xlCell(ws, rowNo, COL.cap, `${row.capacity}kg`, { h: "center", size: 9.5 });
-      xlCell(ws, rowNo, COL.gBase, Math.round(row.gBase), { h: "right", numFmt: XL_YEN, size: 9.5 });
-      xlCell(ws, rowNo, COL.hBase, Math.round(row.hBase), { h: "right", numFmt: XL_YEN, size: 9.5 });
-      for(let k = 0; k < g.indices.length; k++){
-        const cand = row.candidates ? row.candidates[k] : null;
-        xlCell(ws, rowNo, COL.idx + k, cand ? cand.price : "—", { h: cand ? "right" : "center", numFmt: cand ? XL_YEN : undefined, size: 9.5 });
-      }
-      xlCell(ws, rowNo, COL.decided, row.decidedPrice != null ? Number(row.decidedPrice) : "", { h: "right", numFmt: XL_YEN, size: 9.5, bold: true });
-    });
-    xlMerge(ws, r, COL.code, r + total - 1, COL.code);
-    xlCell(ws, r, COL.code, g.code, { size: 9.5 });
-    xlMerge(ws, r, COL.name, r + total - 1, COL.name);
-    xlCell(ws, r, COL.name, g.name, { size: 9.5 });
-    xlMerge(ws, r, COL.note, r + total - 1, COL.note);
-    xlCell(ws, r, COL.note, [g.note, ...g.refLines].filter(Boolean).join("\n"), { v: "top", size: 9 });
-    r += total;
-  });
-  const lastRow = Math.max(r - 1, headRow);
-  xlBox(ws, headRow, 1, lastRow, lastCol, medium, thin);
-  xlBox(ws, headRow, 1, headRow, lastCol, medium);
-
-  let rr = lastRow + 2;
-  const idxNotes = groups.map(g=> g.recommendedIndexNote).filter(Boolean);
-  if(idxNotes.length){
-    xlCell(ws, rr, 1, "推奨指数", { bold: true });
-    rr++;
-    idxNotes.forEach(t=>{ xlMerge(ws, rr, 1, rr, lastCol); xlCell(ws, rr, 1, t, { size: 9.5 }); rr++; });
-    rr++;
-  }
-  if(quote.trialSheetNote){
-    xlCell(ws, rr, 1, "備考", { bold: true });
-    rr++;
-    String(quote.trialSheetNote).split("\n").forEach(t=>{ xlMerge(ws, rr, 1, rr, lastCol); xlCell(ws, rr, 1, t, { size: 9.5 }); rr++; });
-    rr++;
-  }
-  // 検印欄（画面と同じく右下に3枠、最初の検印を右端に表示）
-  const primarySeal = (quote.seals || []).find(Boolean) || null;
-  for(let k = 0; k < 3; k++){
-    const col = lastCol - 2 + k;
-    xlMerge(ws, rr, col, rr + 3, col);
-    xlBox(ws, rr, col, rr + 3, col, thin);
-  }
-  for(let k = 0; k < 4; k++) ws.getRow(rr + k).height = 20;
-  if(primarySeal) ws.addImage(xlImage(wb, sealPngDataUrl(primarySeal)), { tl: { col: lastCol - 1 + 0.32, row: rr - 1 + 0.15 }, ext: { width: 72, height: 72 } });
-  return ws;
-}
-
-async function exportQuoteExcel(quote, opts){
-  const includeTrial = !!(opts && opts.includeTrial);
-  const ExcelJS = await loadExcelJS();
-  const s = Store.data.settings;
-  const wb = new ExcelJS.Workbook();
-  wb.creator = "見積書作成アプリ";
-  wb.created = new Date();
-  addQuoteWorksheet(wb, quote, s);
-  if(includeTrial) addTrialWorksheet(wb, quote, s);
-  const buf = await wb.xlsx.writeBuffer();
+function internalSheetFileName(quote){
   const dateStr = (quote.date || toDateInputValue(new Date())).replace(/-/g, "");
-  const firstCode = (quote.items && quote.items[0] && quote.items[0].code) ? quote.items[0].code.trim() : "";
-  let fileName = [dateStr, (quote.customerCompany || "").trim(), firstCode].filter(Boolean).join("_").replace(/[\\/:*?"<>|\r\n]/g, "_") || "見積書";
-  if(includeTrial) fileName += "_見積書＋新試算表";
-  downloadFile(fileName + ".xlsx", buf, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-  return fileName + ".xlsx";
+  const firstCode = (quote.items && quote.items[0] && quote.items[0].code) ? String(quote.items[0].code).trim() : "";
+  const base = [dateStr, (quote.customerCompany || "").trim(), firstCode].filter(Boolean).join("_").replace(/[\/:*?"<>|\r\n]/g, "_");
+  return base + "_社内用見積シート.xlsx";
 }
+/* planInternalSheet に渡す計算の部品。原価は原価リスト、無ければ見積書の品目の manualCostPerKg */
+function internalSheetDeps(quote){
+  const s = Store.data.settings;
+  return {
+    settings: s,
+    priceAt: (cost, idx, cap)=> priceAtIndex(cost, idx, cap, s),
+    costFor: code=>{
+      const c = String(code || "").trim();
+      const product = (Store.data.products || []).find(p=>String(p.code || "").trim() === c);
+      if(product) return Number(product.costPerKg) || 0;
+      const it = (quote.items || []).find(x=>String(x.code || "").trim() === c && x.manualCostPerKg !== undefined && x.manualCostPerKg !== "");
+      return it ? (Number(it.manualCostPerKg) || 0) : 0;
+    },
+    standardIndexFor: code=>{
+      const m = matchLineCode(String(code || "").trim(), Store.data.lineCodes);
+      return normalizeRecommendedIndex(m ? m.newIndex : null);
+    }
+  };
+}
+async function exportInternalSheet(quote){
+  const handle = await loadTemplateHandle();
+  if(!handle) throw new Error("見本の Excel を選んでください");
+  const bytes = await readTemplateBytes(handle);
+  const plan = planInternalSheet(quote, internalSheetDeps(quote));
+  if(!plan.ok) throw new Error(plan.message);
+  const out = fillInternalTemplate(bytes, plan, XLSX);
+  if(!out.ok) throw new Error(out.message);
+  const name = internalSheetFileName(quote);
+  downloadFile(name, out.bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  return name;
+}
+
 
 /* ==========================================================
    画面：見積書エディタ
@@ -4484,15 +4269,18 @@ const ViewEditor = {
       ? renderQuoteSheetHTML(q, s) + renderTrialSheetHTML(q, s)
       : renderQuoteSheetHTML(q, s);
   },
+  templateName: null,   // 覚えている見本の Excel のファイル名（Excel出力タブを開いた時に読む）
   excelPanelHtml(q){
+    const name = this.templateName;
     return `
       <div class="excel-export-panel">
-        <h3>Excelファイルで出力</h3>
-        <p>印刷・PDFと同じ内容の見積書と新試算表を、1つのExcelファイル（.xlsx・2シート）で保存します。単価などは数値で入るので、Excel上で修正もできます。</p>
+        <h3>社内用の見積シート出力</h3>
+        <p>見本の Excel（見積書・試算表）に、この見積書の品番・原価・決定価格などを書き込んだ新しいファイルを保存します。見本のファイルは読むだけで、変更しません。</p>
+        <p>見本：${name ? `<strong>${escapeHtml(name)}</strong>` : "見本の Excel を選んでください"}</p>
         <div class="excel-export-actions">
-          <button type="button" class="btn primary" data-act="excel-quote-trial">📊 見積書＋新試算表をExcelで出力（2シート）</button>
+          <button type="button" class="btn" data-act="internal-sheet-template">${name ? "見本を変える" : "見本を選ぶ"}</button>
+          <button type="button" class="btn primary" data-act="internal-sheet-export"${name ? "" : " disabled"}>📊 社内用の見積シートを出力</button>
         </div>
-        ${this.isLocked(q) ? "" : `<p class="hint">※ 検印前の見積書です。検印欄は空欄のまま出力されます。</p>`}
       </div>`;
   },
   isLocked(q){ return q.seals.some(Boolean); },
@@ -4723,18 +4511,34 @@ const ViewEditor = {
     };
     document.getElementById("tab-preview-quote").addEventListener("click", ()=> setPreviewMode("quote"));
     document.getElementById("tab-preview-trial").addEventListener("click", ()=> setPreviewMode("trial"));
-    document.getElementById("tab-preview-excel").addEventListener("click", ()=> setPreviewMode("excel"));
+    document.getElementById("tab-preview-excel").addEventListener("click", ()=>{
+      setPreviewMode("excel");
+      loadTemplateHandle().then(h=>{
+        const n = h ? h.name : null;
+        if(n !== this.templateName){ this.templateName = n; if(this.previewMode === "excel") this.updatePreview(); }
+      }).catch(()=>{});
+    });
     // Excel出力タブのボタン（プレビューは入力のたびに描き直されるので、外枠でまとめて受ける）
     document.getElementById("preview-wrap").addEventListener("click", async (e)=>{
-      const btn = e.target.closest('[data-act="excel-quote-trial"]');
-      if(!btn) return;
+      const pick = e.target.closest('[data-act="internal-sheet-template"]');
+      const exp = e.target.closest('[data-act="internal-sheet-export"]');
+      if(!pick && !exp) return;
+      const btn = pick || exp;
       btn.disabled = true;
       try{
-        const name = await exportQuoteExcel(q, { includeTrial: true });
-        toast(`Excelファイル「${name}」を保存しました（ブラウザのダウンロードに保存されます）`);
+        if(pick){
+          const handle = await pickTemplateHandle();
+          this.templateName = handle.name;
+          this.updatePreview();
+          toast(`見本の Excel「${handle.name}」を覚えました`);
+        }else{
+          const name = await exportInternalSheet(q);
+          toast(`社内用の見積シート「${name}」を保存しました（ブラウザのダウンロードに保存されます）`);
+        }
       }catch(err){
+        if(err && err.name === "AbortError") return;
         console.error(err);
-        toast("Excelファイルの作成に失敗しました：" + err.message, true);
+        toast((pick ? "見本の Excel を選べませんでした：" : "社内用の見積シートを作れませんでした：") + err.message, true);
       }finally{
         btn.disabled = false;
       }
@@ -5073,7 +4877,7 @@ const ViewEditor = {
           </div>
           <p class="hint" id="pp-trunc-note" style="margin:0 0 8px;"></p>
           <table class="grid" id="pp-table">
-            <thead><tr><th>品番</th><th>品名</th><th>特価</th><th>取引先</th><th>原価(円/kg)</th><th>推奨指数</th><th></th></tr></thead>
+            <thead><tr><th>品番</th><th>品名</th><th>特価</th><th>取引先</th><th>原価(円/kg)</th><th>標準指数</th><th></th></tr></thead>
             <tbody></tbody>
           </table>
           ${!products.length? `<p class="hint">原価リストが空です。先に「特価マスタ（標準価格含む）」で製品を登録してください。</p>`:""}
@@ -5244,7 +5048,7 @@ const ViewEditor = {
     let bodyHtml;
     if(!product){
       const lineInfo = lineMatch
-        ? `ラインコード一致：<strong>${escapeHtml(lineMatch.code)}</strong>（${escapeHtml(lineMatch.name)}）／推奨指数 <strong>${lineMatch.newIndex}</strong>${minPrice?` ／ 最低価格：${yen(minPrice)}`:""}`
+        ? `ラインコード一致：<strong>${escapeHtml(lineMatch.code)}</strong>（${escapeHtml(lineMatch.name)}）／標準指数 <strong>${lineMatch.newIndex}</strong>${minPrice?` ／ 最低価格：${yen(minPrice)}`:""}`
         : "一致するラインコードも見つかりませんでした。";
       bodyHtml = `<p class="hint">この品番は原価リストに登録されていません。${lineInfo}</p>`;
       if(isStdCapacity){
@@ -5269,7 +5073,7 @@ const ViewEditor = {
         .sort((a,b)=> (b.recommended - a.recommended) || (a.index - b.index));
       bodyHtml = `
         <p class="hint">品番：${escapeHtml(product.code).replace(/\n/g," ")} ／ 原価：${yen(product.costPerKg)}/kg ／ 容量：${item.capacity}kg
-          ${lineMatch?` ／ ラインコード一致：<strong>${escapeHtml(lineMatch.code)}</strong>（${escapeHtml(lineMatch.name)}）`:" ／ ラインコード一致なし（推奨指数なし）"}
+          ${lineMatch?` ／ ラインコード一致：<strong>${escapeHtml(lineMatch.code)}</strong>（${escapeHtml(lineMatch.name)}）`:" ／ ラインコード一致なし（標準指数なし）"}
           ${minPrice?` ／ 最低価格：${yen(minPrice)}`:""}
         </p>
         <div class="candidate-list">
@@ -5278,7 +5082,7 @@ const ViewEditor = {
             const belowMin = minPrice && c.price < minPrice;
             return `<div class="candidate-item" data-price="${c.price}" data-idx="${c.index}">
               <div>
-                <div class="idx">指数 ${c.index.toFixed(2)} ${c.recommended?`<span class="badge sealed" style="margin-left:4px;">推奨（新指数）</span>`:""}</div>
+                <div class="idx">指数 ${c.index.toFixed(2)} ${c.recommended?`<span class="badge sealed" style="margin-left:4px;">標準指数</span>`:""}</div>
                 <div class="price">${yen(c.price)}</div>
                 ${warn?`<div class="warn">⚠ ${warn}</div>`:""}
                 ${belowMin?`<div class="warn">⚠ 最低価格（${yen(minPrice)}）を下回っています</div>`:""}
@@ -5382,7 +5186,7 @@ const ViewEditor = {
           const belowMin = minPrice && c.price < minPrice;
           return `<div class="candidate-item" data-price="${c.price}" data-idx="${c.index}">
             <div>
-              <div class="idx">指数 ${c.index.toFixed(2)} ${c.recommended?`<span class="badge sealed" style="margin-left:4px;">推奨（新指数）</span>`:""}</div>
+              <div class="idx">指数 ${c.index.toFixed(2)} ${c.recommended?`<span class="badge sealed" style="margin-left:4px;">標準指数</span>`:""}</div>
               <div class="price">${yen(c.price)}</div>
               ${warn?`<div class="warn">⚠ ${warn}</div>`:""}
               ${belowMin?`<div class="warn">⚠ 最低価格（${yen(minPrice)}）を下回っています</div>`:""}

@@ -12,7 +12,7 @@ function loadApp() {
     localStorage: { getItem: () => null, setItem: noop, removeItem: noop } };
   ctx.window = ctx;
   vm.createContext(ctx);
-  vm.runInContext(SRC + ";this.__t={renderQuoteSheetHTML,addQuoteWorksheet,defaultData,sameQuoteItem,registeredProductName,autoNameForItem};", ctx);
+  vm.runInContext(SRC + ";this.__t={renderQuoteSheetHTML,defaultData,sameQuoteItem,registeredProductName,autoNameForItem};", ctx);
   return ctx.__t;
 }
 const t = loadApp();
@@ -65,28 +65,6 @@ test("画面の見積書：間に別の品目が挟まっている時は、今�
   const q = sampleQuote(); q.items = [q.items[2], q.items[0], q.items[3]];
   const html = t.renderQuoteSheetHTML(q, settings);
   assert.equal((html.match(/<td class="col-code"/g) || []).length, 3, "続いていない行は別の枠のまま");
-});
-
-// Excel 出力：仮のワークブックに、結合したセルと入れた値を記録させる
-function fakeWorkbook() {
-  const merges = [], cells = {};
-  const wsTarget = {
-    getCell(r, c) { const k = r + "," + c; return cells[k] || (cells[k] = {}); },
-    mergeCells(r1, c1, r2, c2) { merges.push({ r1, c1, r2, c2 }); },
-  };
-  const ws = new Proxy(wsTarget, { get(o, k) { if (k in o) return o[k]; return () => new Proxy({}, { get: () => () => {}, set: () => true }); }, set(o, k, v) { o[k] = v; return true; } });
-  const wb = { addWorksheet() { return ws; }, addImage() { return 1; } };
-  return { wb, merges, cells };
-}
-
-test("Excel 出力：品番の最後に改行があっても、同じ製品の3行を1つに結合し、品番は改行なしで入れる", () => {
-  const f = fakeWorkbook();
-  t.addQuoteWorksheet(f.wb, sampleQuote(), settings);
-  const codeMerges = f.merges.filter(m => m.c1 === 1 && m.c2 === 1);
-  assert.equal(codeMerges.length, 2, "品番の結合は Z-K695（2行）と Z-EC-H-630（3行）の2つ");
-  assert.deepEqual(codeMerges.map(m => m.r2 - m.r1 + 1).sort(), [2, 3]);
-  const vals = Object.entries(f.cells).filter(([k]) => k.endsWith(",1")).map(([, c]) => c.value).filter(v => typeof v === "string" && v.includes("Z-EC-H-630"));
-  assert.deepEqual(vals, ["Z-EC-H-630"], "品番のセルは1つだけで、前後の改行が無い");
 });
 
 // 品名の自動入力
