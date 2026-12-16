@@ -64,6 +64,137 @@ function indexHeaderPlan(centers, firstCenter, fallbackCenter){
   return { steps, outOfRange };
 }
 
+/* 見本の形（Task 0 で作った見本。ここだけを書き換える） */
+const INTERNAL_SHEET_LAYOUT = {
+  trialSheet: "試算表",
+  quoteSheet: "見積書",
+  maxProducts: 10,
+  firstRow: 7,                 // 品番 i の基準容量の行 = 7 + 2i、小容量の行 = その次
+  indexHeaderRow: 6,
+  indexFirstCol: 9,            // I 列
+  indexColCount: 7,            // I〜O 列
+  quoteRowOffset: 13,          // 試算表の行 t ↔ 見積書の行 t + 13
+  quoteRowsFirst: 20, quoteRowsLast: 47,
+  quoteDateCell: "J4",
+  checks: [{ sheet: "試算表", cell: "A6", includes: "品" }, { sheet: "試算表", cell: "P6", includes: "決定価格" }],
+  textBoxName: "TextBox 7"
+};
+
+function colLetter(n){ let s = ""; while(n > 0){ const k = (n - 1) % 26; s = String.fromCharCode(65 + k) + s; n = Math.floor((n - 1) / 26); } return s; }
+function excelDateSerial(dateStr){
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dateStr || ""));
+  const now = new Date();
+  const d = m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((d - Date.UTC(1899, 11, 30)) / 86400000);
+}
+
+/* 書き込む内容を決める。deps = { settings, priceAt(cost, idx, cap), costFor(code), standardIndexFor(code) }
+   戻り値 {ok:true, plan} か {ok:false, message} */
+function planInternalSheet(quote, deps){
+  const L = INTERNAL_SHEET_LAYOUT, s = deps.settings;
+  const base = Number(s.baseContainerKg), small = Number(s.smallContainerKg);
+  const items = (quote.items || []).filter(it => String(it.code || "").trim() !== "");
+  if(!items.length) return { ok: false, message: "品目がありません" };
+
+  const odd = items.filter(it => Number(it.capacity) !== base && Number(it.capacity) !== small);
+  if(odd.length){
+    const list = odd.map(it => `${String(it.code).trim()}（${it.capacity}${it.unit || "kg"}）`).join("、");
+    return { ok: false, message: `${base}kg・${small}kg 以外の容量はこの見本に入りません：${list}` };
+  }
+
+  // 品番ごとにまとめる（最初に出た順）
+  const order = [], byCode = new Map();
+  items.forEach(it => {
+    const code = String(it.code).trim();
+    if(!byCode.has(code)){ byCode.set(code, []); order.push(code); }
+    byCode.get(code).push(it);
+  });
+  if(order.length > L.maxProducts) return { ok: false, message: `見本に入るのは${L.maxProducts}品番までです（今は ${order.length} 品番）` };
+
+  // 品目（容量ごと）の真ん中の指数
+  const rows = [];
+  order.forEach((code, i) => {
+    const cost = Number(deps.costFor(code)) || 0;
+    [base, small].forEach((cap, k) => {
+      const item = byCode.get(code).find(x => Number(x.capacity) === cap) || null;
+      const center = item ? centerIndexFor({ appliedIndex: item.appliedIndex, price: Number(item.unitPrice), cost, capacity: cap }, deps.priceAt) : null;
+      rows.push({ code, i, cap, k, item, cost, center, row: L.firstRow + 2 * i + k });
+    });
+  });
+  const firstRowWithCenter = rows.find(r => r.center !== null);
+  const std0 = deps.standardIndexFor(order[0]);
+  const header = indexHeaderPlan(rows.map(r => r.center), firstRowWithCenter ? firstRowWithCenter.center : null, std0 != null ? std0 : 0.75);
+
+  const cells = {}, yellow = [];
+  const person = String(quote.customerPerson || "").trim();
+  cells.A4 = String(quote.customerCompany || "").trim() || null;
+  cells.D4 = person ? (/様$/.test(person) ? person : person + "様") : null;
+  cells.J4 = String(quote.theme || "").trim() || null;
+  const hiddenTrialCols = [];
+  for(let k = 0; k < L.indexColCount; k++){
+    const col = L.indexFirstCol + k;
+    cells[colLetter(col) + L.indexHeaderRow] = k < header.steps.length ? header.steps[k] : null;
+    if(k >= header.steps.length) hiddenTrialCols.push(col);
+  }
+
+  const shown = [];
+  rows.forEach(r => {
+    const R = r.row, first = byCode.get(r.code)[0];
+    if(r.k === 0){
+      cells["A" + R] = r.code; cells["B" + R] = first.name || null; cells["C" + R] = "製品原価";
+      cells["D" + R] = r.cost > 0 ? r.cost : null;
+    }
+    if(r.item){
+      cells["F" + R] = r.cap;
+      cells["P" + R] = Number(r.item.unitPrice) > 0 ? Number(r.item.unitPrice) : null;
+      shown.push(R + L.quoteRowOffset);
+      if(r.center !== null){
+        yellow.push("F" + R);
+        const pos = header.steps.findIndex(x => Math.abs(x - r.center) < 1e-9);
+        if(pos >= 0) yellow.push(colLetter(L.indexFirstCol + pos) + R);
+      }
+    } else if(r.k === 0){
+      // 基準容量が無い品番：小容量の式の元になるので入目と式は残し、決定価格だけ空
+      cells["F" + R] = r.cap; cells["P" + R] = null;
+    } else {
+      cells["F" + R] = null; cells["P" + R] = null;
+      for(let k = 0; k < L.indexColCount; k++) cells[colLetter(L.indexFirstCol + k) + R] = null;
+    }
+  });
+  for(let i = order.length; i < L.maxProducts; i++){
+    const R = L.firstRow + 2 * i;
+    ["A", "B", "C", "D"].forEach(c => { cells[c + R] = null; });
+  }
+  const hiddenQuoteRows = [];
+  for(let q = L.quoteRowsFirst; q <= L.quoteRowsLast; q++) if(!shown.includes(q)) hiddenQuoteRows.push(q);
+
+  // 枠の文
+  const blocks = [];
+  const stdLines = order.map(code => {
+    const v = deps.standardIndexFor(code);
+    return v != null && isFinite(Number(v)) ? `${code}：標準指数 ${Number(v).toFixed(2)}` : null;
+  }).filter(Boolean);
+  if(stdLines.length) blocks.push(["【標準指数】", ...stdLines].join("\n"));
+  const outLines = [];
+  rows.forEach(r => {
+    if(r.center !== null && header.outOfRange.some(x => Math.abs(x - r.center) < 1e-9)){
+      const line = `${r.code}：指数 ${r.center.toFixed(2)} は表の範囲外`;
+      if(!outLines.includes(line)) outLines.push(line);
+    }
+  });
+  if(outLines.length) blocks.push(["【注意】", ...outLines].join("\n"));
+  const note = String(quote.trialSheetNote || "").trim();
+  if(note) blocks.push("【備考】\n" + note);
+
+  return { ok: true, plan: {
+    trialCells: cells,
+    quoteCells: { [L.quoteDateCell]: excelDateSerial(quote.date) },
+    yellow, hiddenTrialCols, hiddenQuoteRows, shownQuoteRows: shown.slice().sort((a, b) => a - b),
+    boxText: blocks.join("\n\n"),
+    boxTopRow: L.firstRow - 1 + 2 * order.length
+  } };
+}
+
 if(typeof module !== "undefined" && module.exports){
-  module.exports = { roundToStep, centerIndexFor, indexHeaderPlan };
+  module.exports = { roundToStep, centerIndexFor, indexHeaderPlan, INTERNAL_SHEET_LAYOUT, planInternalSheet };
 }
