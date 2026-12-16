@@ -1,4 +1,4 @@
-// 指数の5段（中心±0.05・±0.10。中心は推奨指数、無ければ0.75）と、新試算表の見出し・価格の一致のテスト（2026-10-21・仮のデータ）
+// 指数の5段（中心±0.05・±0.10。中心は標準指数、無ければ0.75）と、新試算表の見出し・価格の一致のテスト（2026-10-21・仮のデータ）
 // 実行: node --test tests/trial_indices.test.js
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -22,7 +22,7 @@ const plain = v => JSON.parse(JSON.stringify(v));
 const item = (code, kg, cost) => ({ code, name: "テスト", capacity: kg, unit: "Kg", unitPrice: 0, note: "(国内缶)", manualCostPerKg: cost });
 const quote = items => ({ id: "q1", date: "2026-10-21", customerCompany: "サンプル塗装株式会社", customerPerson: "山田", items, seals: [null, null, null], trialSheetNote: "" });
 
-test("指数の段：推奨指数がある時は推奨を真ん中に±0.05・±0.10。1.00以上の段は出さず下にずらして5段（0.9 → 0.75〜0.95、0.80 は 28,010円）", () => {
+test("指数の段：標準指数がある時は標準指数を真ん中に±0.05・±0.10。1.00以上の段は出さず下にずらして5段（0.9 → 0.75〜0.95、0.80 は 28,010円）", () => {
   const t = loadApp();
   const c = plain(t.calcPriceCandidates(626, t.Store.data.settings, 0.9).base);
   assert.deepEqual(c.map(x => x.index), [0.75, 0.8, 0.85, 0.9, 0.95]);
@@ -30,14 +30,14 @@ test("指数の段：推奨指数がある時は推奨を真ん中に±0.05・±
   assert.equal(c.filter(x => x.recommended).map(x => x.index)[0], 0.9);
 });
 
-test("指数の5段：推奨指数が無い時は 0.75 を真ん中に（0.65〜0.85）。推奨の印は付けない", () => {
+test("指数の5段：標準指数が無い時は 0.75 を真ん中に（0.65〜0.85）。標準指数の印は付けない", () => {
   const t = loadApp();
   const c = plain(t.calcPriceCandidates(626, t.Store.data.settings, null).base);
   assert.deepEqual(c.map(x => x.index), [0.65, 0.7, 0.75, 0.8, 0.85]);
   assert.ok(c.every(x => !x.recommended));
 });
 
-test("新試算表：品番ごとにその品番の段で計算する（推奨ありの品番は 0.75〜0.95、推奨なしは 0.65〜0.85）", () => {
+test("新試算表：品番ごとにその品番の段で計算する（標準指数ありの品番は 0.75〜0.95、標準指数なしは 0.65〜0.85）", () => {
   const t = loadApp();
   const g = plain(t.buildTrialSheetGroups(quote([item("SP26-90048(GR33-)", 16, 626), item("SP26-90777", 16, 800)]), t.Store.data.settings));
   assert.deepEqual(g[0].indices, [0.75, 0.8, 0.85, 0.9, 0.95]);
@@ -66,7 +66,7 @@ test("新試算表（印刷・PDF）：品番が1つだけなら、見出しの�
   assert.doesNotMatch(html, /ts-subhead/);
 });
 
-test("推奨指数が 0・空欄・数字でない・小さすぎる（0.05）時は、推奨なしと同じ 0.75 を真ん中にした5段（推奨の印なし）", () => {
+test("標準指数が 0・空欄・数字でない・小さすぎる（0.05）時は、標準指数なしと同じ 0.75 を真ん中にした5段（標準指数の印なし）", () => {
   const t = loadApp();
   for (const v of [0, "", "abc", 0.05, 0.1]) {
     const c = plain(t.calcPriceCandidates(626, t.Store.data.settings, v).base);
@@ -75,7 +75,7 @@ test("推奨指数が 0・空欄・数字でない・小さすぎる（0.05）�
   }
 });
 
-test("推奨指数が文字の \"0.9\" でも、小数3桁の 0.775 でも、5段になり真ん中に推奨の印が付く", () => {
+test("標準指数が文字の \"0.9\" でも、小数3桁の 0.775 でも、5段になり真ん中に標準指数の印が付く", () => {
   const t = loadApp();
   const a = plain(t.calcPriceCandidates(626, t.Store.data.settings, "0.9").base);
   assert.deepEqual(a.map(x => x.index), [0.75, 0.8, 0.85, 0.9, 0.95]);
@@ -87,7 +87,7 @@ test("推奨指数が文字の \"0.9\" でも、小数3桁の 0.775 でも、5�
   assert.deepEqual(plain(t.calcPriceCandidates(626, t.Store.data.settings, 0.95).base).map(x => x.index), [0.75, 0.8, 0.85, 0.9, 0.95]);
 });
 
-test("新試算表：推奨指数が 0 のラインの品番も 0.75 を真ん中にした5段で、列がずれない", () => {
+test("新試算表：標準指数が 0 のラインの品番も 0.75 を真ん中にした5段で、列がずれない", () => {
   const t = loadApp();
   t.Store.data.lineCodes.push({ id: "z", code: "ZZ9-", name: "ﾃｽﾄ", newIndex: 0 });
   const html = t.renderTrialSheetHTML(quote([item("SP26-90048(GR33-)", 16, 626), item("ZZ9-1001", 16, 800)]), t.Store.data.settings);
@@ -95,13 +95,13 @@ test("新試算表：推奨指数が 0 のラインの品番も 0.75 を真ん�
   assert.deepEqual([...sub.matchAll(/class="col-idx">([\d.]+)</g)].map(m => m[1]), ["0.65", "0.70", "0.75", "0.80", "0.85"]);
 });
 
-test("推奨 0.9・0.95 の品番も、指数は5段で 1.00 以上は出ない（新試算表の列も5つ、「決定価格」「備考」の位置はそのまま）", () => {
+test("標準指数 0.9・0.95 の品番も、指数は5段で 1.00 以上は出ない（新試算表の列も5つ、「決定価格」「備考」の位置はそのまま）", () => {
   const t = loadApp();
   const html = t.renderTrialSheetHTML(quote([item("SP26-90048(GR33-)", 16, 626)]), t.Store.data.settings);
   assert.doesNotMatch(html, />1.00</);
 });
 
-test("見積スキルの自動見積用：推奨指数が無い品番は、5段のいちばん小さい指数（0.65・高めの単価）が先頭", () => {
+test("見積スキルの自動見積用：標準指数が無い品番は、5段のいちばん小さい指数（0.65・高めの単価）が先頭", () => {
   const t = loadApp();
   const c = plain(t.calcPriceCandidates(626, t.Store.data.settings, null).base);
   assert.equal(c[0].index, 0.65);

@@ -355,15 +355,15 @@ const Store = {
 };
 
 /* ---------- 価格計算ロジック（新試算表シートの数式を再現） ---------- */
-// 推奨指数を小数2桁にそろえる。空欄・0・数字でない・小さすぎて5段にならない値（0.15未満）は「推奨なし」（null）
+// 標準指数を小数2桁にそろえる。空欄・0・数字でない・小さすぎて5段にならない値（0.15未満）は「標準指数なし」（null）
 function normalizeRecommendedIndex(v){
   if(v == null || v === "") return null;
   const c = Number(v);
   if(!isFinite(c) || c < 0.15) return null;
   return Math.round(c*100)/100;
 }
-// 指数の5段（小さい順）：真ん中は推奨指数、無ければ0.75。±0.05・±0.10。
-// 1.00以上（利益が出ない）の段は出さず、その分を下にずらしていつも5段にする（推奨0.9 → 0.75〜0.95）（2026-10-21）
+// 指数の5段（小さい順）：真ん中は標準指数、無ければ0.75。±0.05・±0.10。
+// 1.00以上（利益が出ない）の段は出さず、その分を下にずらしていつも5段にする（標準指数0.9 → 0.75〜0.95）（2026-10-21）
 const PRICE_INDEX_STEP_COUNT = 5;
 function priceIndexSteps(recommendedIndex){
   const rec = normalizeRecommendedIndex(recommendedIndex);
@@ -375,7 +375,7 @@ function calcPriceCandidates(costPerKg, settings, recommendedIndex){
   const s = settings;
   const gBase = ((Number(costPerKg)||0) + s.manufacturingCostPerKg) * s.baseContainerKg + s.canFeeBase;
   const hBase = gBase * (1 + s.sgaRate);
-  // 指数は5段：推奨（標準）指数を真ん中に ±0.05・±0.10。推奨が無い製品は0.75を真ん中にする（推奨表示はしない）（2026-10-21）
+  // 指数は5段：標準指数を真ん中に ±0.05・±0.10。標準指数が無い製品は0.75を真ん中にする（標準指数の表示はしない）（2026-10-21）
   const indices = priceIndexSteps(recommendedIndex);
   const rec = normalizeRecommendedIndex(recommendedIndex);
   const isRecommended = idx => rec != null && Math.abs(idx-rec) < 1e-9;
@@ -715,7 +715,7 @@ function noteForChosenCandidate(note, label){
 function lineHintHtml(code){
   const lm = matchLineCode(code, Store.data.lineCodes);
   if(!lm) return "";
-  return `推奨指数 <strong>${lm.newIndex}</strong>（${escapeHtml(lm.name)}・${escapeHtml(lm.code)}）`;
+  return `標準指数 <strong>${lm.newIndex}</strong>（${escapeHtml(lm.name)}・${escapeHtml(lm.code)}）`;
 }
 /* 特価/標準価格マスタでは「0」が「未設定」の意味で使われているため、0円は実際の記録された価格とみなさない */
 function hasRecordedPrice(v){
@@ -740,8 +740,11 @@ function condPriceText(cond){
 }
 function condPriceLabel(cond){ return COND_PRICE_PREFIX + condPriceText(cond); }
 // 以前に作った見積書・自動処理が書いた古い表記「条件付き価格（○○）」も、表示するときに新しい表記にする
+// 呼び名を「推奨指数」から「標準指数」に変えた（2026-12-16）。保存済みの古いラベルも新しい呼び名で表示する
+const OLD_RECOMMENDED_LABEL = /（推奨・新指数）|推奨（新指数）/g;
 function displayCandidateLabel(label){
   return String(label || "")
+    .replace(OLD_RECOMMENDED_LABEL, "（標準指数）")
     .replace(/^条件付き価格（(.*)）$/, (m, c)=> condPriceLabel(c))
     .replace(/^条件付き（旧特価15%UP済み価格）/, COND_PRICE_PREFIX);
 }
@@ -2448,7 +2451,7 @@ function buildQuoteItemsFromMail(code, name, client, kgs, un){
       all[bucket].slice().sort((x, y)=> (y.recommended - x.recommended) || (x.index - y.index)).forEach(c=>{
         const approval = approvalLevel(c.index, s);
         let label = `原価${cost}円/kg×指数${c.index}`;
-        if(c.recommended) label += "（推奨・新指数）";
+        if(c.recommended) label += "（標準指数）";
         if(approval) label += `【${approval}】`;
         if(minPrice && c.price < minPrice) label += `【最低価格${minPrice}円未満】`;
         cands.push({ label, price: c.price });
@@ -3498,7 +3501,7 @@ const ViewLineCodes = {
       <div class="page-header">
         <div>
           <h1>指数・最低価格</h1>
-          <div class="sub">ラインコード（品番の先頭部分）ごとの推奨指数（新指数）と最低価格です。単価候補の第一候補選定に使われます（全 ${Store.data.lineCodes.length} 件）</div>
+          <div class="sub">ラインコード（品番の先頭部分）ごとの標準指数（新指数）と最低価格です。単価候補の第一候補選定に使われます（全 ${Store.data.lineCodes.length} 件）</div>
         </div>
         <div class="btn-row">
           <button class="btn" id="btn-export-xlsx" title="今の検索条件に合う行だけを Excel に書き出します">Excelで書き出す（検索結果のみ）</button>
@@ -3518,7 +3521,7 @@ const ViewLineCodes = {
           <button class="btn small" id="btn-add-lc"${locked?" disabled":""}>＋ 1件追加</button>
         </div>
         <div class="format-help">
-          品番の先頭がラインコードと一致する製品について、最も長く一致したラインコードの新指数を単価候補の第一候補（推奨）として提示します。4kgの最低価格は「設定」画面の共通値を使用します。
+          品番の先頭がラインコードと一致する製品について、最も長く一致したラインコードの新指数を単価候補の第一候補（標準指数）として提示します。4kgの最低価格は「設定」画面の共通値を使用します。
         </div>
       </div>
 
@@ -4029,7 +4032,7 @@ function buildTrialSheetGroups(quote, settings){
     const product = Store.data.products.find(p=>p.code.trim()===code);
     const manualCostItem = groupItems.find(it=>it.manualCostPerKg!==undefined && it.manualCostPerKg!=="");
     const realCost = product ? (Number(product.costPerKg)||0) : (manualCostItem ? (Number(manualCostItem.manualCostPerKg)||0) : 0);
-    // 指数は品番ごとの5段（推奨指数があれば真ん中に、無ければ0.75）。見出しもこの5段にする（2026-10-21）
+    // 指数は品番ごとの5段（標準指数があれば真ん中に、無ければ0.75）。見出しもこの5段にする（2026-10-21）
     const lineMatchIdx = matchLineCode(code, Store.data.lineCodes);
     const recIdx = normalizeRecommendedIndex(lineMatchIdx ? lineMatchIdx.newIndex : null);
     const candReal = calcPriceCandidates(realCost, s, recIdx);
@@ -4062,7 +4065,7 @@ function buildTrialSheetGroups(quote, settings){
     ];
 
     // 備考欄：各品番ごとに実際に選んだ指数（設定指数）と、硬化剤/シンナーで参考にした既存の特価情報を自動で記載する
-    // 推奨指数は備考欄には出さず、試算表内の別枠（推奨指数一覧）にまとめる
+    // 標準指数は備考欄には出さず、試算表内の別枠（標準指数一覧）にまとめる
     const refLines = [];
     const lineMatch = matchLineCode(code, Store.data.lineCodes);
     groupItems.forEach(it=>{
@@ -4079,7 +4082,7 @@ function buildTrialSheetGroups(quote, settings){
       indices: priceIndexSteps(recIdx),
       note: product ? (product.note||"") : (first.note||""),
       refLines,
-      recommendedIndexNote: lineMatch ? `${code}：推奨指数 ${lineMatch.newIndex}（${lineMatch.code}／${lineMatch.name}）` : null,
+      recommendedIndexNote: lineMatch ? `${code}：標準指数 ${lineMatch.newIndex}（${lineMatch.code}／${lineMatch.name}）` : null,
       capsCountPerType: presentCaps.length,
       rows
     };
@@ -4154,7 +4157,7 @@ function renderTrialSheetHTML(quote, settings){
         if(!idxNotes.length) return "";
         return `
       <div class="ts-recidx-box">
-        <div class="ts-recidx-title">推奨指数</div>
+        <div class="ts-recidx-title">標準指数</div>
         <div class="ts-recidx-list">${idxNotes.map(t=>`<div class="ts-recidx-item">${escapeHtml(t)}</div>`).join("")}</div>
       </div>`;
       })()}
@@ -4874,7 +4877,7 @@ const ViewEditor = {
           </div>
           <p class="hint" id="pp-trunc-note" style="margin:0 0 8px;"></p>
           <table class="grid" id="pp-table">
-            <thead><tr><th>品番</th><th>品名</th><th>特価</th><th>取引先</th><th>原価(円/kg)</th><th>推奨指数</th><th></th></tr></thead>
+            <thead><tr><th>品番</th><th>品名</th><th>特価</th><th>取引先</th><th>原価(円/kg)</th><th>標準指数</th><th></th></tr></thead>
             <tbody></tbody>
           </table>
           ${!products.length? `<p class="hint">原価リストが空です。先に「特価マスタ（標準価格含む）」で製品を登録してください。</p>`:""}
@@ -5045,7 +5048,7 @@ const ViewEditor = {
     let bodyHtml;
     if(!product){
       const lineInfo = lineMatch
-        ? `ラインコード一致：<strong>${escapeHtml(lineMatch.code)}</strong>（${escapeHtml(lineMatch.name)}）／推奨指数 <strong>${lineMatch.newIndex}</strong>${minPrice?` ／ 最低価格：${yen(minPrice)}`:""}`
+        ? `ラインコード一致：<strong>${escapeHtml(lineMatch.code)}</strong>（${escapeHtml(lineMatch.name)}）／標準指数 <strong>${lineMatch.newIndex}</strong>${minPrice?` ／ 最低価格：${yen(minPrice)}`:""}`
         : "一致するラインコードも見つかりませんでした。";
       bodyHtml = `<p class="hint">この品番は原価リストに登録されていません。${lineInfo}</p>`;
       if(isStdCapacity){
@@ -5070,7 +5073,7 @@ const ViewEditor = {
         .sort((a,b)=> (b.recommended - a.recommended) || (a.index - b.index));
       bodyHtml = `
         <p class="hint">品番：${escapeHtml(product.code).replace(/\n/g," ")} ／ 原価：${yen(product.costPerKg)}/kg ／ 容量：${item.capacity}kg
-          ${lineMatch?` ／ ラインコード一致：<strong>${escapeHtml(lineMatch.code)}</strong>（${escapeHtml(lineMatch.name)}）`:" ／ ラインコード一致なし（推奨指数なし）"}
+          ${lineMatch?` ／ ラインコード一致：<strong>${escapeHtml(lineMatch.code)}</strong>（${escapeHtml(lineMatch.name)}）`:" ／ ラインコード一致なし（標準指数なし）"}
           ${minPrice?` ／ 最低価格：${yen(minPrice)}`:""}
         </p>
         <div class="candidate-list">
@@ -5079,7 +5082,7 @@ const ViewEditor = {
             const belowMin = minPrice && c.price < minPrice;
             return `<div class="candidate-item" data-price="${c.price}" data-idx="${c.index}">
               <div>
-                <div class="idx">指数 ${c.index.toFixed(2)} ${c.recommended?`<span class="badge sealed" style="margin-left:4px;">推奨（新指数）</span>`:""}</div>
+                <div class="idx">指数 ${c.index.toFixed(2)} ${c.recommended?`<span class="badge sealed" style="margin-left:4px;">標準指数</span>`:""}</div>
                 <div class="price">${yen(c.price)}</div>
                 ${warn?`<div class="warn">⚠ ${warn}</div>`:""}
                 ${belowMin?`<div class="warn">⚠ 最低価格（${yen(minPrice)}）を下回っています</div>`:""}
@@ -5183,7 +5186,7 @@ const ViewEditor = {
           const belowMin = minPrice && c.price < minPrice;
           return `<div class="candidate-item" data-price="${c.price}" data-idx="${c.index}">
             <div>
-              <div class="idx">指数 ${c.index.toFixed(2)} ${c.recommended?`<span class="badge sealed" style="margin-left:4px;">推奨（新指数）</span>`:""}</div>
+              <div class="idx">指数 ${c.index.toFixed(2)} ${c.recommended?`<span class="badge sealed" style="margin-left:4px;">標準指数</span>`:""}</div>
               <div class="price">${yen(c.price)}</div>
               ${warn?`<div class="warn">⚠ ${warn}</div>`:""}
               ${belowMin?`<div class="warn">⚠ 最低価格（${yen(minPrice)}）を下回っています</div>`:""}

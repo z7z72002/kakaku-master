@@ -32,7 +32,7 @@ test("古い表記「条件付き価格（○○）」を新しい表記に置�
   assert.equal(t.displayCandidateLabel("条件付き価格（国内缶）"), "要再見積り（旧特価15%UP済み価格）国内缶");
   assert.equal(t.displayCandidateLabel("条件付き価格（特価欄空・条件付き）"), "要再見積り（旧特価15%UP済み価格）");
   assert.equal(t.displayCandidateLabel("条件付き（旧特価15%UP済み価格）UN缶"), "要再見積り（旧特価15%UP済み価格）UN缶");
-  assert.equal(t.displayCandidateLabel("原価900円/kg×指数0.85（推奨・新指数）"), "原価900円/kg×指数0.85（推奨・新指数）");
+  assert.equal(t.displayCandidateLabel("原価900円/kg×指数0.85（推奨・新指数）"), "原価900円/kg×指数0.85（標準指数）");   // 呼び名の変更（2026-12-16）
 });
 
 test("条件別の価格の候補は新しい表記で返る", () => {
@@ -224,7 +224,7 @@ test("プルダウン内の表記：要再見積りを外し「旧特価15%UP済
   assert.equal(t.candidateOptionLabel("要再見積り（旧特価15%UP済み価格）国内缶"), "旧特価15%UP済み価格 国内缶");
   assert.equal(t.candidateOptionLabel("要再見積り（旧特価15%UP済み価格）"), "旧特価15%UP済み価格");
   assert.equal(t.candidateOptionLabel("条件付き価格（UN缶）"), "旧特価15%UP済み価格 UN缶");
-  assert.equal(t.candidateOptionLabel("原価900円/kg×指数0.85（推奨・新指数）"), "原価900円/kg×指数0.85（推奨・新指数）");
+  assert.equal(t.candidateOptionLabel("原価900円/kg×指数0.85（推奨・新指数）"), "原価900円/kg×指数0.85（標準指数）");
 });
 
 test("プルダウン：一覧の選択肢は「要再見積り」を含まない（他の場所の表記は変えない）", () => {
