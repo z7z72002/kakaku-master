@@ -42,6 +42,12 @@ test("3品番：品番・品名・原価・入目・決定価格を基準と小�
   assert.equal(c.A13, null); assert.equal(c.B13, null);  // 使わない品番は空
   assert.ok(!("I13" in c));                               // 使わない品番の行の式は見本のまま
 });
+test("使わない品番の行も入目は 16・4 を入れる（空だと小容量の式が #DIV/0! になる。デモと同じ見た目）", () => {
+  const c = m.planInternalSheet(q3, deps).plan.trialCells;
+  assert.equal(c.F13, 16); assert.equal(c.F14, 4);
+  assert.equal(c.F25, 16); assert.equal(c.F26, 4);
+  assert.ok(!("P13" in c));
+});
 test("見出し：I6 から7段（0.65〜0.95）を入れ、隠す列は無い", () => {
   const p = m.planInternalSheet(q3, deps).plan;
   assert.deepEqual(["I6","J6","K6","L6","M6","N6","O6"].map(a => p.trialCells[a]), [0.65,0.7,0.75,0.8,0.85,0.9,0.95]);

@@ -164,6 +164,8 @@ function planInternalSheet(quote, deps){
   for(let i = order.length; i < L.maxProducts; i++){
     const R = L.firstRow + 2 * i;
     ["A", "B", "C", "D"].forEach(c => { cells[c + R] = null; });
+    // 入目が空だと小容量の行の式（÷入目）が #DIV/0! になるため、見本の元の形（16・4）を入れる
+    cells["F" + R] = s.baseContainerKg; cells["F" + (R + 1)] = s.smallContainerKg;
   }
   const hiddenQuoteRows = [];
   for(let q = L.quoteRowsFirst; q <= L.quoteRowsLast; q++) if(!shown.includes(q)) hiddenQuoteRows.push(q);
@@ -425,6 +427,8 @@ function rewriteTextBox(drawingXml, name, text, topRow){
   const lines = String(text || "").split("\n");
   const paras = lines.map(l => l === "" ? `<a:p>${endP}</a:p>` : `<a:p><a:r>${runPr}<a:t>${xmlEsc(l)}</a:t></a:r></a:p>`).join("");
   a = a.replace(/<xdr:txBody>[\s\S]*?<\/xdr:txBody>/, `<xdr:txBody>${head}${paras}</xdr:txBody>`);
+  // 文が無ければ枠ごと隠す（空の枠を印刷しない）
+  a = a.replace(/<xdr:cNvPr\s[^>]*?\/?>/, t => String(text || "").trim() ? delAttr(t, "hidden") : setAttr(t, "hidden", "1"));
   anchors[idx] = a;
   return anchors.join("");
 }

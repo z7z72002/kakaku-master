@@ -92,6 +92,14 @@ test("枠の文が空なら空の段落1つ", () => {
   assert.equal(box.match(/<a:p>[\s\S]*?<\/a:p>/g).length, 1);
   assert.doesNotMatch(box, /<a:t>/);
 });
+test("枠の文が空なら枠を隠す（空の枠を印刷しない）。文があれば隠さない", () => {
+  const p = basePlan(); p.boxText = "";
+  const empty = part(run(p).bytes, "xl/drawings/drawing1.xml").split("<xdr:twoCellAnchor");
+  assert.match(empty[1], /<xdr:cNvPr [^>]*name="テキスト ボックス 7"[^>]*hidden="1"/);
+  assert.doesNotMatch(empty[2], /hidden="1"/, "ほかの図形は隠さない");
+  const full = part(run().bytes, "xl/drawings/drawing1.xml").split("<xdr:twoCellAnchor");
+  assert.doesNotMatch(full[1], /hidden="1"/);
+});
 test("calcChain を消し（ファイル・rels・Content_Types）、calcPr に fullCalcOnLoad=1", () => {
   const b = run().bytes;
   assert.equal(part(b, "xl/calcChain.xml"), null);
