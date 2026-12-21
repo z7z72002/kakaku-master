@@ -86,8 +86,8 @@ test("打つたびに保存する欄は「どの欄か」の印を付けて touc
   assert.ok(/this\.touch\(q, "field:freightNotes"\)/.test(SRC), "app.js に必要な書き方が無い");
 });
 
-test("キャッシュ対策：app.js?v=20261216d", () => {
-  assert.match(HTML, /js\/app\.js\?v=20261216d/);
+test("キャッシュ対策：app.js?v=20261221a 以降", () => {
+  assert.match(HTML, /js\/app\.js\?v=20261221a/);
 });
 
 test("左のメニューなどで一覧へ移ると控えが消え、開き直しても戻れない", () => {
