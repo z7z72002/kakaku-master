@@ -141,6 +141,30 @@ function formatDateDots(iso){
   const p = n => String(n).padStart(2,"0");
   return `${d.getFullYear()}.${p(d.getMonth()+1)}.${p(d.getDate())}`;
 }
+// 検印（丸印）を画像にする。画面・印刷の qs-seal-stamp と同じ「部署／日付／氏名」の3段。
+// 【消さないこと】このアプリの画面では使っていないが、メール自動確認（auto-quote-reply の office_pdf.ps1）が
+// formatDateDots と一緒にこのファイルから取り出して、社内メールの添付を PDF にする時の検印に使う（tests/seal_png_shared.test.js）。
+function sealPngDataUrl(seal, px){
+  px = px || 160;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = px;
+  const g = cv.getContext("2d");
+  const c = px / 2, r = px / 2 - px * 0.04;
+  g.fillStyle = "#fff"; g.fillRect(0, 0, px, px);
+  g.strokeStyle = "#000"; g.lineWidth = px * 0.035;
+  g.beginPath(); g.arc(c, c, r, 0, Math.PI * 2); g.stroke();
+  g.lineWidth = px * 0.014;
+  [px * 0.37, px * 0.63].forEach(y=>{
+    const dx = Math.sqrt(r * r - (y - c) * (y - c));
+    g.beginPath(); g.moveTo(c - dx, y); g.lineTo(c + dx, y); g.stroke();
+  });
+  const font = '"Yu Gothic","MS PGothic",sans-serif';
+  g.fillStyle = "#000"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = `bold ${px * 0.17}px ${font}`; g.fillText(seal.dept || "", c, px * 0.24);
+  g.font = `bold ${px * 0.13}px ${font}`; g.fillText(formatDateDots(seal.sealedAt), c, px * 0.5);
+  g.font = `bold ${px * 0.2}px ${font}`; g.fillText(seal.name || "", c, px * 0.78);
+  return cv.toDataURL("image/png");
+}
 // 印を押す（2026-10-29 平井さんの指示）：押した日に見積書の日付を合わせる（印の日付と見積書の右上の日付をそろえる）。
 // 3つの印を別の日に押した時は最後に押した日になり、前の印の日付は押した日のまま
 function applySeal(q, index, name, dept, now){
