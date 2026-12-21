@@ -25,7 +25,7 @@ test("メール自動確認と同じ取り出し方で、検印の画像が作�
   const ctx = { document: { createElement: () => ({ getContext: () => g, toDataURL: () => "data:image/png;base64,QUJD" }) } };
   vm.createContext(ctx);
   vm.runInContext(extract("formatDateDots") + "\n" + extract("sealPngDataUrl") +
-    "\nthis.r = sealPngDataUrl({ name: '平井', dept: '営業', sealedAt: '2026-12-21T09:00:00+09:00' }, 320);", ctx);
+    "\nthis.r = sealPngDataUrl({ name: '試験', dept: '営業', sealedAt: '2026-12-21T09:00:00+09:00' }, 320);", ctx);
   assert.equal(ctx.r, "data:image/png;base64,QUJD");
-  assert.deepEqual(texts, ["営業", "2026.12.21", "平井"]);
+  assert.deepEqual(texts, ["営業", "2026.12.21", "試験"]);
 });
