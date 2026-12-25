@@ -1205,6 +1205,72 @@ async function writeProductsToFile(handle, products, extras){
   await writable.write(buildProductFileJson(products, extras));
   await writable.close();
 }
+/* ---------- ポータルの写し（社内ポータル「見積りアプリ（試作用）」の商品データ.json。2026-12-25）----------
+   特価マスタで商品データが新しくなった時に、同じ内容を書く。書く前に毎回、今の中身をバックアップ先へ写す（新しい5つだけ残す） */
+const PORTAL_MIRROR_FILE_KEY = "portalMirrorFile";
+const PORTAL_MIRROR_BACKUP_KEY = "portalMirrorBackup";
+const PORTAL_MIRROR_MIN_COUNT = 1000;
+const PORTAL_BACKUP_RE = /^商品データ_\d{8}_\d{6}\.json$/;
+async function saveHandle(key, handle){
+  const db = await openHandleDb();
+  return new Promise((resolve, reject)=>{
+    const tx = db.transaction(DIR_HANDLE_STORE, "readwrite");
+    tx.objectStore(DIR_HANDLE_STORE).put(handle, key);
+    tx.oncomplete = ()=> resolve();
+    tx.onerror = ()=> reject(tx.error);
+  });
+}
+async function loadHandle(key){
+  const db = await openHandleDb();
+  return new Promise((resolve, reject)=>{
+    const tx = db.transaction(DIR_HANDLE_STORE, "readonly");
+    const req = tx.objectStore(DIR_HANDLE_STORE).get(key);
+    req.onsuccess = ()=> resolve(req.result || null);
+    req.onerror = ()=> reject(req.error);
+  });
+}
+async function clearHandle(key){
+  const db = await openHandleDb();
+  return new Promise((resolve, reject)=>{
+    const tx = db.transaction(DIR_HANDLE_STORE, "readwrite");
+    tx.objectStore(DIR_HANDLE_STORE).delete(key);
+    tx.oncomplete = ()=> resolve();
+    tx.onerror = ()=> reject(tx.error);
+  });
+}
+function portalBackupName(now){
+  const p = n => String(n).padStart(2, "0");
+  return `商品データ_${now.getFullYear()}${p(now.getMonth()+1)}${p(now.getDate())}_${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}.json`;
+}
+async function mirrorPortalCopy({ fileHandle, backupDir, products, extras, now, keep }){
+  const count = (products || []).length;
+  if(count < PORTAL_MIRROR_MIN_COUNT) return { ok: false, reason: `件数が少ないため書きませんでした（${count}件）` };
+  const backupName = portalBackupName(now || new Date());
+  // 1) 今の中身をバックアップ（できなければ書かない）
+  try{
+    const current = await (await fileHandle.getFile()).text();
+    const bh = await backupDir.getFileHandle(backupName, { create: true });
+    const w = await bh.createWritable();
+    await w.write(current);
+    await w.close();
+  }catch(e){
+    return { ok: false, reason: "バックアップできなかったため書きませんでした（" + e.message + "）" };
+  }
+  // 2) 古いバックアップを片付ける（名前の形が合うものだけ。新しい keep 個を残す）
+  try{
+    const names = [];
+    for await (const entry of backupDir.values()){
+      if(entry.kind === "file" && PORTAL_BACKUP_RE.test(entry.name)) names.push(entry.name);
+    }
+    names.sort();
+    for(const n of names.slice(0, Math.max(0, names.length - (keep || 5)))) await backupDir.removeEntry(n);
+  }catch(e){ /* 片付けに失敗しても書き込みは続ける */ }
+  // 3) 平井さんの商品データ.json と同じ形式で書く
+  const w = await fileHandle.createWritable();
+  await w.write(buildProductFileJson(products, extras));
+  await w.close();
+  return { ok: true, count, backupName };
+}
 // 共有の商品データファイルを何人かで使うため、書き込めるのは「更新するPC」に切り替えたブラウザだけ（2026-10-20）。
 // 標準は「読むだけ」：保存しても商品データファイルには書かず、ファイルが新しくなったら読み直す。
 const PRODUCT_FILE_WRITER_KEY = "mitsumoriApp_productFileWriter";
