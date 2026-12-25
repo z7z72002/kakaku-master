@@ -87,7 +87,8 @@ test("打つたびに保存する欄は「どの欄か」の印を付けて touc
 });
 
 test("キャッシュ対策：app.js?v=20261221a 以降", () => {
-  assert.match(HTML, /js\/app\.js\?v=20261221a/);
+  const v = (HTML.match(/js\/app\.js\?v=(\d{8}[a-z]?)/) || [])[1] || "";
+  assert.ok(v >= "20261221a", "app.js の ?v= が古い：" + v);
 });
 
 test("左のメニューなどで一覧へ移ると控えが消え、開き直しても戻れない", () => {
