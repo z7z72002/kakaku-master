@@ -1211,7 +1211,7 @@ async function writeProductsToFile(handle, products, extras){
   await writable.write(buildProductFileJson(products, extras));
   await writable.close();
 }
-/* ---------- ポータルの写し（社内ポータル「見積りアプリ（試作用）」の商品データ.json。2026-12-25）----------
+/* ---------- ポータルの写し（社内ポータルに置いた写しの商品データ.json。2026-12-25）----------
    特価マスタで商品データが新しくなった時に、同じ内容を書く。書く前に毎回、今の中身をバックアップ先へ写す（新しい5つだけ残す） */
 const PORTAL_MIRROR_FILE_KEY = "portalMirrorFile";
 const PORTAL_MIRROR_BACKUP_KEY = "portalMirrorBackup";
@@ -1247,7 +1247,7 @@ async function clearHandle(key){
 // 写しの選び方を確かめる（2026-12-25 最終レビュー）。問題があれば理由の文、無ければ ""
 // バックアップ先に共有フォルダ（写しと同じフォルダ・社内ポータルの同期フォルダ）を選ぶと、共有フォルダにファイルが増えたり消えたりするので断る
 async function checkPortalMirrorTargets(fileHandle, backupDir, productFileHandle){
-  try{ if(productFileHandle && await fileHandle.isSameEntry(productFileHandle)) return "写しに、平井さんの商品データファイルと同じファイルが選ばれています。社内ポータル「見積りアプリ（試作用）」の商品データ.json を選んでください"; }catch(e){}
+  try{ if(productFileHandle && await fileHandle.isSameEntry(productFileHandle)) return "写しに、この PC の商品データファイルと同じファイルが選ばれています。社内ポータルに置いた写しの商品データ.json を選んでください"; }catch(e){}
   if(/社内ポータル/.test(String(backupDir.name || ""))) return "バックアップ先に社内ポータルのフォルダが選ばれています。作業場の中のフォルダ（バックアップ\\ポータル商品データ など）を選んでください";
   try{ if(await backupDir.resolve(fileHandle)) return "バックアップ先に、写しと同じフォルダが選ばれています。作業場の中のフォルダ（バックアップ\\ポータル商品データ など）を選んでください"; }catch(e){}
   return "";
@@ -1284,7 +1284,7 @@ async function mirrorPortalCopy({ fileHandle, backupDir, products, extras, now, 
     names.sort();
     for(const n of names.slice(0, Math.max(0, names.length - (keep || 5)))) await backupDir.removeEntry(n);
   }catch(e){ /* 片付けに失敗しても書き込みは続ける */ }
-  // 3) 平井さんの商品データ.json と同じ形式で書く
+  // 3) この PC の商品データ.json と同じ形式で書く
   let w = null;
   try{
     w = await fileHandle.createWritable();
@@ -1956,7 +1956,7 @@ const App = {
       const saveResult = await Store.save();
       toast(`特価マスタ「${fh.name}」で商品データを更新しました（${imported.length.toLocaleString()}件）`);
       if(this.view === "products") this.render();
-      // ポータルの写しにも同じ内容を書く（許可は求めない）。平井さんの商品データ.json に書けた時だけ（読み直した・書けなかった時は古い中身を写さない）
+      // ポータルの写しにも同じ内容を書く（許可は求めない）。この PC の商品データ.json に書けた時だけ（読み直した・書けなかった時は古い中身を写さない）
       if(saveResult === "written") await this.runPortalMirror({ silent: true });
     }catch(e){
       console.error(e);
@@ -3257,12 +3257,12 @@ const ViewProducts = {
   filterKg: "",
   DISPLAY_LIMIT: 200,
   masterFolderHandle: null,
-  // ポータルの写し（2026-12-25）：社内ポータル「見積りアプリ（試作用）」の商品データ.json と、書く前のバックアップ先
+  // ポータルの写し（2026-12-25）：社内ポータルに置いた写しの商品データ.json と、書く前のバックアップ先
   portalFileHandle: null,
   portalBackupHandle: null,
   portalMirrorSet(){ return !!(this.portalFileHandle && this.portalBackupHandle); },
   portalMirrorLineHtml(){
-    if(!this.portalMirrorSet()) return "ポータルの写し：未設定（「ポータルの写しを選ぶ」で、社内ポータル「見積りアプリ（試作用）」の商品データ.json とバックアップ先を選ぶと、特価マスタで更新した時に同じ内容を自動で書きます）";
+    if(!this.portalMirrorSet()) return "ポータルの写し：未設定（「ポータルの写しを選ぶ」で、社内ポータルに置いた写しの商品データ.json とバックアップ先を選ぶと、特価マスタで更新した時に同じ内容を自動で書きます）";
     const m = Store.data.portalMirror;
     return `ポータルの写し：「<strong>${escapeHtml(this.portalFileHandle.name)}</strong>」に特価マスタの更新と同じ内容を自動で書きます`
       + (m ? ` ／ 最終書き込み：${formatDateTimeJp(m.writtenAt)}（${Number(m.count).toLocaleString()}件）` : "")

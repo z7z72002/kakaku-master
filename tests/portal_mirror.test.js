@@ -115,13 +115,13 @@ test("ポータルのファイルの書き込みに失敗したら、取り消�
   assert.equal(aborted, 1);
   assert.equal(file.text, "元");
 });
-test("写しの選び方の確かめ：バックアップ先が写しのあるフォルダ・社内ポータルのフォルダ、写しが平井さんの商品データと同じファイルなら断る（最終レビュー I1・M1）", async () => {
+test("写しの選び方の確かめ：バックアップ先が写しのあるフォルダ・社内ポータルのフォルダ、写しがこの PC の商品データと同じファイルなら断る（最終レビュー I1・M1）", async () => {
   const t = loadApp();
   const fh = { name: "商品データ.json", isSameEntry: async o => o === fh };
   const mine = { name: "商品データ.json", isSameEntry: async o => o === mine };
   const ok = { name: "ポータル商品データ", resolve: async () => null };
   assert.equal(await t.checkPortalMirrorTargets(fh, ok, mine), "");
   assert.match(await t.checkPortalMirrorTargets(fh, { name: "x", resolve: async () => ["商品データ.json"] }, mine), /写しと同じフォルダ/);
-  assert.match(await t.checkPortalMirrorTargets(fh, { name: "社内ポータル - 見積りアプリ（試作用）", resolve: async () => null }, mine), /社内ポータル/);
+  assert.match(await t.checkPortalMirrorTargets(fh, { name: "社内ポータル - 写し", resolve: async () => null }, mine), /社内ポータル/);
   assert.match(await t.checkPortalMirrorTargets(fh, ok, fh), /同じファイル/);
 });
