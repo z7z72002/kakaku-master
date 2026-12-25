@@ -464,9 +464,11 @@ function smallUnItemFrom(src, s){
 }
 // 「4kg UN缶を算出」を出すか：4kg・単価あり・この行が UN缶でなく、同じ品番の 4kg UN缶の行がまだ無い
 function canCalcSmallUN(items, it, s){
-  const isUN = x => String((x && x.note) || "").trim() === "(UN缶)";
-  if(!it || Number(it.capacity) !== s.smallContainerKg || !(Number(it.unitPrice) > 0) || isUN(it)) return false;
-  return !(items || []).some(x=> x && x.code === it.code && Number(x.capacity) === s.smallContainerKg && isUN(x));
+  // 備考の書き方の違い（(UN缶)・（UN缶）・UN缶）も UN缶とみなす。品番は前後の空白を無視して比べる。単位 Kg の行だけ
+  const isUN = x => /UN缶/.test(String((x && x.note) || "").normalize("NFKC"));
+  const codeOf = x => String((x && x.code) || "").trim();
+  if(!it || String(it.unit || "Kg") !== "Kg" || Number(it.capacity) !== s.smallContainerKg || !(Number(it.unitPrice) > 0) || isUN(it)) return false;
+  return !(items || []).some(x=> x && codeOf(x) === codeOf(it) && Number(x.capacity) === s.smallContainerKg && isUN(x));
 }
 /* 同じ見積書の別の入り目（4/16/18kg）に入力した単価から、この行の入り目の価格候補を出す（2026-12-09 の指示）。
    まず16kg価格にそろえ、設定の換算ルール（4kg：÷16×(4＋smallAddKg)＋smallAddFee、18kg：÷16×18＋bigAddFee）で計算する。10円単位で切り上げ。
@@ -572,7 +574,9 @@ function matchLineCode(productCode, lineCodes){
       if(sm){
         const rest = cand.startsWith(sm[1]) ? cand.slice(sm[1].length) : null;
         if(rest !== null && lineSuffixMatches(rest, sm[2]) && (!bestSuffix || lc.code.length > bestSuffix.code.length)) bestSuffix = lc;
-      } else if(cand.startsWith(lc.code) && (!best || lc.code.length > best.code.length)) best = lc;
+      }
+      // 頭が一致する品番（括弧の中にラインコードそのものを書いた「SP26-00001（EC-XX00-M）」など）は、今までどおり普通の候補にもする
+      if(cand.startsWith(lc.code) && (!best || lc.code.length > best.code.length)) best = lc;
     }
   }
   return bestSuffix || best;
@@ -4926,6 +4930,7 @@ const ViewEditor = {
       const calcSmallUnBtn = tr.querySelector('[data-act="calc-small-un"]');
       if(calcSmallUnBtn) calcSmallUnBtn.addEventListener("click", ()=>{
         const s = Store.data.settings;
+        if(!canCalcSmallUN(q.items, q.items[i], s)) return;   // 描いた後に備考・単価が変わっていたら足さない
         const add = smallUnItemFrom(q.items[i], s);
         q.items.splice(i+1, 0, add);
         this.touch(q);

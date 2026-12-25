@@ -67,3 +67,18 @@ test("品目表：4kg UN缶の行が既にあれば、4kg のボタンは出さ�
   const html = render(t, [I(16, 40000), I(4, 19920), I(4, 20520, "(UN缶)")]);
   assert.doesNotMatch(html, /data-act="calc-small-un"/);
 });
+test("4kg UN缶のボタン：品番の前後の空白・備考の書き方（（UN缶）・UN缶）の違いでも UN缶の行とみなす。L の行には出さない（最終レビュー M2）", () => {
+  const t = loadApp(); const s = t.Store.data.settings;
+  const small = Object.assign(I(4, 19920), { code: "TEST-200 " });
+  assert.equal(t.canCalcSmallUN([small, I(4, 20520, "(UN缶)")], small, s), false, "品番の空白の違い");
+  const zen = I(4, 20520, "（UN缶）");
+  assert.equal(t.canCalcSmallUN([zen], zen, s), false, "全角括弧の UN缶の行自身");
+  assert.equal(t.canCalcSmallUN([I(4, 19920), I(4, 20520, "UN缶")], I(4, 19920), s), false, "括弧なしの UN缶の行");
+  const liter = Object.assign(I(4, 19920), { unit: "L" });
+  assert.equal(t.canCalcSmallUN([liter], liter, s), false, "L の行");
+});
+test("4kg UN缶のボタン：押した時に条件を確かめ直し、合わなければ行を足さない（最終レビュー M3）", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "js", "app.js"), "utf8");
+  const h = src.slice(src.indexOf('data-act="calc-small-un"]'), src.indexOf('data-act="calc-small-un"]') + 400);
+  assert.match(h, /if\(!canCalcSmallUN\(q\.items, q\.items\[i\], s\)\) return;/);
+});

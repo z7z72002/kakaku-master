@@ -51,3 +51,15 @@ test("当たったラインの中身（指数・名前）はそのまま返す",
   assert.equal(m.newIndex, 0.61);
   assert.equal(m.name, "テストラインM");
 });
+test("括弧の中にラインコードそのものを書いた品番も、そのラインに当てる（最終レビュー I1）", () => {
+  const t = loadApp();
+  assert.equal(code(t, "SP26-00001（EC-ZZ00-M）"), "EC-ZZ00-M");
+  assert.equal(code(t, "SP26-00001\n(EC-ZZ00-M)"), "EC-ZZ00-M");
+  assert.equal(code(t, "SP26-00001（ZZ79-SN）"), "ZZ79-SN");
+  assert.equal(code(t, "EC-ZZ00-M"), "EC-ZZ00-M");
+});
+test("最後の区切りが英字だけのラインも、今までどおり頭が一致する品番に当てる（最終レビュー M1）", () => {
+  const t = loadApp();
+  const lc = [{ code: "AA-BC", name: "仮", newIndex: 0.7 }];
+  assert.equal(t.matchLineCode("AA-BC12", lc).code, "AA-BC");
+});
