@@ -452,6 +452,24 @@ function deriveFromBigPrice(bigPrice, s){
   const small = roundUp10((base / s.baseContainerKg) * (s.smallContainerKg + s.smallAddKg) + s.smallAddFee);
   return { base, small, smallUN: small + UN_CAN_ADD_FEE };
 }
+/* 品目表の「18kg UN缶を算出」「4kg UN缶を算出」で足す行（2026-12-25 平井さんの指示）。
+   18kg UN缶：16kg の単価から今までの式（÷16×18＋大容量換算の加算額。加算額が UNペール缶代にあたる）。4kg UN缶：4kg 国内缶の単価＋UN缶代 */
+function bigUnItemFrom(src, s){
+  return { code: src.code, name: src.name, capacity: s.bigContainerKg, unit: src.unit || "Kg",
+           unitPrice: roundUp10((Number(src.unitPrice) / s.baseContainerKg) * s.bigContainerKg + s.bigAddFee), note: "(UN缶)" };
+}
+function smallUnItemFrom(src, s){
+  return { code: src.code, name: src.name, capacity: s.smallContainerKg, unit: src.unit || "Kg",
+           unitPrice: Number(src.unitPrice) + UN_CAN_ADD_FEE, note: "(UN缶)" };
+}
+// 「4kg UN缶を算出」を出すか：4kg・単価あり・この行が UN缶でなく、同じ品番の 4kg UN缶の行がまだ無い
+function canCalcSmallUN(items, it, s){
+  // 備考の書き方の違い（(UN缶)・（UN缶）・UN缶）も UN缶とみなす。品番は前後の空白を無視して比べる。単位 Kg の行だけ
+  const isUN = x => /UN缶/.test(String((x && x.note) || "").normalize("NFKC"));
+  const codeOf = x => String((x && x.code) || "").trim();
+  if(!it || String(it.unit || "Kg") !== "Kg" || Number(it.capacity) !== s.smallContainerKg || !(Number(it.unitPrice) > 0) || isUN(it)) return false;
+  return !(items || []).some(x=> x && codeOf(x) === codeOf(it) && Number(x.capacity) === s.smallContainerKg && isUN(x));
+}
 /* 同じ見積書の別の入り目（4/16/18kg）に入力した単価から、この行の入り目の価格候補を出す（2026-12-09 の指示）。
    まず16kg価格にそろえ、設定の換算ルール（4kg：÷16×(4＋smallAddKg)＋smallAddFee、18kg：÷16×18＋bigAddFee）で計算する。10円単位で切り上げ。
    元にするのは同じ品番（前後の空白は無視）・単位Kg・容量が4/16/18で自分と違い・単価>0の行（同じ容量は最初の行）。並びは元が16→18→4 */
@@ -546,14 +564,27 @@ function matchLineCode(productCode, lineCodes){
   const code = (productCode||"").trim();
   // 品番本体だけでなく、括弧内に記載されたラインコード（例: SP26-11641（GR33-））も候補にする
   const candidates = [code, ...extractParenCodes(code)];
-  let best = null;
+  // 末尾が英字だけのライン（例「EC-XX00-M」）は、番号のすぐ後ろにその英字が付く品番（EC-XX00-1111M・XX79-1371SN-N1）に当て、
+  // 普通の前方一致のラインより優先する（2026-12-25 平井さんの指示）。それぞれの中では長いものを選ぶ
+  let best = null, bestSuffix = null;
   for(const lc of (lineCodes||[])){
     if(!lc.code) continue;
+    const sm = /^(.*-)([A-Za-z]+)$/.exec(lc.code);
     for(const cand of candidates){
+      if(sm){
+        const rest = cand.startsWith(sm[1]) ? cand.slice(sm[1].length) : null;
+        if(rest !== null && lineSuffixMatches(rest, sm[2]) && (!bestSuffix || lc.code.length > bestSuffix.code.length)) bestSuffix = lc;
+      }
+      // 頭が一致する品番（括弧の中にラインコードそのものを書いた「SP26-00001（EC-XX00-M）」など）は、今までどおり普通の候補にもする
       if(cand.startsWith(lc.code) && (!best || lc.code.length > best.code.length)) best = lc;
     }
   }
-  return best;
+  return bestSuffix || best;
+}
+// 「1111M」「1371SN-N1」のように、数字のすぐ後ろに英字 suffix が付き、その後ろが英字でない（または終わり）か
+function lineSuffixMatches(rest, suffix){
+  const m = /^\d+([A-Za-z]+)/.exec(rest);
+  return !!m && m[1].toUpperCase() === suffix.toUpperCase();
 }
 // 品名の前にライン名（指数・最低価格のライン名。例 EC-GPX79-14908 → 「ｴｺﾊｲｳﾚｯｸｽP ｸﾞﾗﾝﾃﾞﾎﾞｰﾙ GOLD IT」）を付ける（2026-10-19 平井さんの指示）。
 /* ---------- 品番が誤っている時の品番候補（2026-10-21）。アプリと見積スキル（quote_tool.js）で共用 ---------- */
@@ -815,7 +846,7 @@ function findOtherClientPrices(code, capacityKg, client){
                isStandard: false, sortPrice: Math.min(...prices.map(p=>p.sortPrice ?? p.price)) });
   }
   out.sort((a, b)=> (b.sameCompany - a.sameCompany) || (a.sortPrice - b.sortPrice));
-  if(!out.length) return [];   // 他のお客様の価格が無ければ、標準価格だけでは出さない
+  // 他のお客様の価格が無くても、標準価格があれば出す（2026-12-25 平井さんの指示）
   if(std) out.push({ client: "標準価格", prices: [{ label: "", price: std }], note: "", sameCompany: false, isStandard: true, sortPrice: std });
   return out;
 }
@@ -843,6 +874,7 @@ function otherPriceButtonHtml(item, client){
   if(!code) return "";
   const list = findOtherClientPrices(code, item.capacity, client);
   if(!list.length) return "";
+  const others = list.filter(o=>!o.isStandard).length;
   const rows = list.map(o=>`
     <tr class="${o.sameCompany ? "same" : o.isStandard ? "std" : ""}">
       <td>${escapeHtml(o.client)}${o.sameCompany ? '<span class="tag">同じ会社</span>' : ""}</td>
@@ -852,7 +884,7 @@ function otherPriceButtonHtml(item, client){
   return `<span class="tasha-wrap">
     <button type="button" class="tasha-btn" data-act="tasha-toggle">参考：他社価格</button>
     <div class="tasha-pop">
-      <h4>${escapeHtml(code)}　${escapeHtml(String(item.capacity))}kg の他のお客様の価格（${list.filter(o=>!o.isStandard).length}件）</h4>
+      <h4>${escapeHtml(code)}　${escapeHtml(String(item.capacity))}kg ${others ? `の他のお客様の価格（${others}件）` : "の標準価格"}</h4>
       <table><colgroup><col class="c1"><col class="c2"><col class="c3"></colgroup>
         <thead><tr><th>取引先</th><th style="text-align:right;">価格</th><th>備考</th></tr></thead>
         <tbody>${rows}</tbody>
@@ -4373,6 +4405,7 @@ const ViewEditor = {
     const itemRows = q.items.map((it,i)=>{
       const hasBigAlready = q.items.some(x=> x.code===it.code && Number(x.capacity)===s.bigContainerKg);
       const showBigMark = !locked && Number(it.capacity)===s.baseContainerKg && Number(it.unitPrice)>0 && !hasBigAlready;
+      const showSmallUN = !locked && canCalcSmallUN(q.items, it, s);
       return `${ccFirst[i] ? `<tr class="code-check-row"><td colspan="7">${codeCheckHtml(ccFirst[i], q)}</td></tr>` : ""}
       <tr data-i="${i}">
         <td>
@@ -4392,7 +4425,8 @@ const ViewEditor = {
           ${it.priceWarning?`<div class="hint" style="color:var(--color-danger);margin:2px 0 0;">${it.capacity}KG特価無し</div>`:""}
           ${it.calcCandidate?`<div class="hint" style="margin:2px 0 0;">${escapeHtml(it.calcCandidateLabel)}：${yen(it.calcCandidate)}${locked?"":` <button type="button" class="price-suggest-btn" data-act="apply-calc-candidate" style="width:auto;display:inline;padding:1px 6px;margin:0;">適用</button>`}</div>`:""}
           <div data-cand-i="${i}">${(!locked && itemCandidateList(q.items, it, s).length) ? candidateSelectHtml(itemCandidateList(q.items, it, s)) : ""}</div>
-          ${showBigMark?`<div class="hint" style="margin:2px 0 0;"><button type="button" class="price-suggest-btn" data-act="calc-big" style="width:auto;display:inline;padding:1px 6px;margin:0;">${s.bigContainerKg}kgも算出</button></div>`:""}
+          ${showBigMark?`<div class="hint" style="margin:2px 0 0;"><button type="button" class="price-suggest-btn" data-act="calc-big" style="width:auto;display:inline;padding:1px 6px;margin:0;">${s.bigContainerKg}kg UN缶を算出</button></div>`:""}
+          ${showSmallUN?`<div class="hint" style="margin:2px 0 0;"><button type="button" class="price-suggest-btn" data-act="calc-small-un" style="width:auto;display:inline;padding:1px 6px;margin:0;">${s.smallContainerKg}kg UN缶を算出</button></div>`:""}
           <label class="roundup-check">
             <input type="checkbox" data-act="roundup10" ${it.roundUp?"checked":""} ${locked?"disabled":""}> 10円の位を切り上げ
           </label>
@@ -4887,12 +4921,21 @@ const ViewEditor = {
       const calcBigBtn = tr.querySelector('[data-act="calc-big"]');
       if(calcBigBtn) calcBigBtn.addEventListener("click", ()=>{
         const s = Store.data.settings;
-        const src = q.items[i];
-        const bigPrice = roundUp10((src.unitPrice / s.baseContainerKg) * s.bigContainerKg + s.bigAddFee);
-        q.items.splice(i+1, 0, { code:src.code, name:src.name, capacity:s.bigContainerKg, unit:src.unit||"Kg", unitPrice:bigPrice, note:src.note||"(国内缶)" });
+        const add = bigUnItemFrom(q.items[i], s);
+        q.items.splice(i+1, 0, add);
         this.touch(q);
         App.render();
-        toast(`${s.bigContainerKg}kgの単価（${yen(bigPrice)}）を算出して追加しました`);
+        toast(`${s.bigContainerKg}kg UN缶の単価（${yen(add.unitPrice)}）を算出して追加しました`);
+      });
+      const calcSmallUnBtn = tr.querySelector('[data-act="calc-small-un"]');
+      if(calcSmallUnBtn) calcSmallUnBtn.addEventListener("click", ()=>{
+        const s = Store.data.settings;
+        if(!canCalcSmallUN(q.items, q.items[i], s)) return;   // 描いた後に備考・単価が変わっていたら足さない
+        const add = smallUnItemFrom(q.items[i], s);
+        q.items.splice(i+1, 0, add);
+        this.touch(q);
+        App.render();
+        toast(`${s.smallContainerKg}kg UN缶の単価（${yen(add.unitPrice)}）を算出して追加しました`);
       });
       const upBtn = tr.querySelector('[data-act="up"]');
       if(upBtn) upBtn.addEventListener("click", ()=>{
