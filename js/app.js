@@ -842,7 +842,7 @@ function findOtherClientPrices(code, capacityKg, client){
                isStandard: false, sortPrice: Math.min(...prices.map(p=>p.sortPrice ?? p.price)) });
   }
   out.sort((a, b)=> (b.sameCompany - a.sameCompany) || (a.sortPrice - b.sortPrice));
-  if(!out.length) return [];   // 他のお客様の価格が無ければ、標準価格だけでは出さない
+  // 他のお客様の価格が無くても、標準価格があれば出す（2026-12-25 平井さんの指示）
   if(std) out.push({ client: "標準価格", prices: [{ label: "", price: std }], note: "", sameCompany: false, isStandard: true, sortPrice: std });
   return out;
 }
@@ -870,6 +870,7 @@ function otherPriceButtonHtml(item, client){
   if(!code) return "";
   const list = findOtherClientPrices(code, item.capacity, client);
   if(!list.length) return "";
+  const others = list.filter(o=>!o.isStandard).length;
   const rows = list.map(o=>`
     <tr class="${o.sameCompany ? "same" : o.isStandard ? "std" : ""}">
       <td>${escapeHtml(o.client)}${o.sameCompany ? '<span class="tag">同じ会社</span>' : ""}</td>
@@ -879,7 +880,7 @@ function otherPriceButtonHtml(item, client){
   return `<span class="tasha-wrap">
     <button type="button" class="tasha-btn" data-act="tasha-toggle">参考：他社価格</button>
     <div class="tasha-pop">
-      <h4>${escapeHtml(code)}　${escapeHtml(String(item.capacity))}kg の他のお客様の価格（${list.filter(o=>!o.isStandard).length}件）</h4>
+      <h4>${escapeHtml(code)}　${escapeHtml(String(item.capacity))}kg ${others ? `の他のお客様の価格（${others}件）` : "の標準価格"}</h4>
       <table><colgroup><col class="c1"><col class="c2"><col class="c3"></colgroup>
         <thead><tr><th>取引先</th><th style="text-align:right;">価格</th><th>備考</th></tr></thead>
         <tbody>${rows}</tbody>

@@ -123,8 +123,21 @@ test("ポップアップの位置：下に入りきらない時は印の上に�
   const pos = plain(t.tashaPopupPosition({ left: 1300, right: 1400, top: 800, bottom: 820 }, 460, 250, 1500, 900));
   assert.equal(pos.top, 800 - 6 - 250);
 });
-test("他社価格：標準価格しか無い品目は空（印を出さない）", () => {
+test("他社価格：標準価格しか無い品目は標準価格だけを出す（2026-12-25 平井さんの指示で変更）", () => {
   const t = loadApp([P("X-1", 16, "甲塗料株式会社　福島支店", 42670, { standardPrice: 46500 })]);
+  const list = plain(t.findOtherClientPrices("X-1", 16, "甲塗料株式会社　福島支店"));
+  assert.equal(list.length, 1);
+  assert.equal(list[0].client, "標準価格");
+  assert.equal(list[0].isStandard, true);
+  assert.equal(list[0].prices[0].price, 46500);
+  const html = t.otherPriceButtonHtml({ code: "X-1", capacity: 16 }, "甲塗料株式会社　福島支店");
+  assert.match(html, /参考：他社価格/);
+  assert.match(html, /X-1　16kg の標準価格</);
+  assert.doesNotMatch(html, /他のお客様の価格（0件）/);
+});
+
+test("他社価格：標準価格も他のお客様の価格も無い品目は空（印を出さない）", () => {
+  const t = loadApp([P("X-1", 16, "甲塗料株式会社　福島支店", 42670, { standardPrice: 0 })]);
   assert.deepEqual(plain(t.findOtherClientPrices("X-1", 16, "甲塗料株式会社　福島支店")), []);
   assert.equal(t.otherPriceButtonHtml({ code: "X-1", capacity: 16 }, "甲塗料株式会社　福島支店"), "");
 });
