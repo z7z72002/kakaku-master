@@ -314,7 +314,9 @@ const Store = {
     this.save();
     return true;
   },
+  // 戻り値（2026-12-25）："written"＝商品データファイルに書けた／"reloaded"＝ほかの所の更新を読み直して書かなかった／"failed"＝書けなかった／"local"＝ファイルに書かない（未連携・読むだけ）
   async save(){
+    let result = "local";
     // 読むだけのPCは商品データファイルに書かない（共有ファイルを古いデータで上書きしないため）
     if(this.productFileActive && this.productFileHandle && isProductFileWriter()){
       // 保存が続けて走っても、ファイルの確認と書き込みは1回ずつ順番に行う（自分の書き込みを「ほかの所の更新」と取り違えない）
@@ -330,17 +332,20 @@ const Store = {
           const changed = this.productFileLastModified != null ? await readProductFileIfChanged(handle, this.productFileLastModified) : null;
           if(changed){
             applyProductFileData(changed);
+            result = "reloaded";
             this.productFileLastModified = changed.lastModified;
             toast("商品データファイルがほかの所で更新されていたため、上書きせずに読み直しました。取込んだ直後の場合は、もう一度取込んでください", true);
             if(typeof App !== "undefined" && App.view === "products") App.render();
           }else{
             await writeProductsToFile(handle, this.data.products, this.productFileExtras());
+            result = "written";
             try{ this.productFileLastModified = (await handle.getFile()).lastModified; }catch(e){}
           }
         }
       }
       catch(e){
         console.error("product file save failed", e);
+        result = "failed";
         // ファイルへの書き込みに失敗した場合、products を localStorage から除外したままにすると
         // データがどこにも保存されずに消えてしまう。ファイル連携を切り離し、
         // 「再連携が必要」な状態に戻した上で、products も含めてlocalStorageに退避する。
@@ -375,6 +380,7 @@ const Store = {
         toast("保存に失敗しました（ブラウザのストレージ上限の可能性があります）", true);
       }
     }
+    return result;
   }
 };
 
@@ -1238,6 +1244,14 @@ async function clearHandle(key){
     tx.onerror = ()=> reject(tx.error);
   });
 }
+// 写しの選び方を確かめる（2026-12-25 最終レビュー）。問題があれば理由の文、無ければ ""
+// バックアップ先に共有フォルダ（写しと同じフォルダ・社内ポータルの同期フォルダ）を選ぶと、共有フォルダにファイルが増えたり消えたりするので断る
+async function checkPortalMirrorTargets(fileHandle, backupDir, productFileHandle){
+  try{ if(productFileHandle && await fileHandle.isSameEntry(productFileHandle)) return "写しに、平井さんの商品データファイルと同じファイルが選ばれています。社内ポータル「見積りアプリ（試作用）」の商品データ.json を選んでください"; }catch(e){}
+  if(/社内ポータル/.test(String(backupDir.name || ""))) return "バックアップ先に社内ポータルのフォルダが選ばれています。作業場の中のフォルダ（バックアップ\\ポータル商品データ など）を選んでください";
+  try{ if(await backupDir.resolve(fileHandle)) return "バックアップ先に、写しと同じフォルダが選ばれています。作業場の中のフォルダ（バックアップ\\ポータル商品データ など）を選んでください"; }catch(e){}
+  return "";
+}
 function portalBackupName(now){
   const p = n => String(n).padStart(2, "0");
   return `商品データ_${now.getFullYear()}${p(now.getMonth()+1)}${p(now.getDate())}_${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}.json`;
@@ -1247,13 +1261,18 @@ async function mirrorPortalCopy({ fileHandle, backupDir, products, extras, now, 
   if(count < PORTAL_MIRROR_MIN_COUNT) return { ok: false, reason: `件数が少ないため書きませんでした（${count}件）` };
   const backupName = portalBackupName(now || new Date());
   // 1) 今の中身をバックアップ（できなければ書かない）
+  let bw = null, created = false;
   try{
     const current = await (await fileHandle.getFile()).text();
     const bh = await backupDir.getFileHandle(backupName, { create: true });
-    const w = await bh.createWritable();
-    await w.write(current);
-    await w.close();
+    created = true;
+    bw = await bh.createWritable();
+    await bw.write(current);
+    await bw.close();
   }catch(e){
+    // 作りかけのバックアップ（0バイト）を残さない。一時ファイルも残さない
+    if(bw && typeof bw.abort === "function"){ try{ await bw.abort(); }catch(e2){} }
+    if(created){ try{ await backupDir.removeEntry(backupName); }catch(e2){} }
     return { ok: false, reason: "バックアップできなかったため書きませんでした（" + e.message + "）" };
   }
   // 2) 古いバックアップを片付ける（名前の形が合うものだけ。新しい keep 個を残す）
@@ -1266,9 +1285,16 @@ async function mirrorPortalCopy({ fileHandle, backupDir, products, extras, now, 
     for(const n of names.slice(0, Math.max(0, names.length - (keep || 5)))) await backupDir.removeEntry(n);
   }catch(e){ /* 片付けに失敗しても書き込みは続ける */ }
   // 3) 平井さんの商品データ.json と同じ形式で書く
-  const w = await fileHandle.createWritable();
-  await w.write(buildProductFileJson(products, extras));
-  await w.close();
+  let w = null;
+  try{
+    w = await fileHandle.createWritable();
+    await w.write(buildProductFileJson(products, extras));
+    await w.close();
+  }catch(e){
+    // close まで元のファイルは変わらない。一時ファイル（.crswap）を共有フォルダに残さないよう取り消す
+    if(w && typeof w.abort === "function"){ try{ await w.abort(); }catch(e2){} }
+    return { ok: false, reason: "書き込めませんでした（" + e.message + "）" };
+  }
   return { ok: true, count, backupName };
 }
 // 共有の商品データファイルを何人かで使うため、書き込めるのは「更新するPC」に切り替えたブラウザだけ（2026-10-20）。
@@ -1865,6 +1891,8 @@ const App = {
         ? (await queryFilePermissionSilent(fh, "readwrite")) && (await queryFilePermissionSilent(dir, "readwrite"))
         : (await ensureFilePermission(fh, "readwrite")) && (await ensureDirPermission(dir));
       if(!ok){ toast("ポータルの写しを更新できませんでした：書き込みの許可がありません。「ポータルの写しを今すぐ書く」を押してください", true); return; }
+      const ng = await checkPortalMirrorTargets(fh, dir, Store.productFileHandle);
+      if(ng){ toast("ポータルの写しを更新できませんでした：" + ng, true); return; }
       const r = await mirrorPortalCopy({ fileHandle: fh, backupDir: dir, products: Store.data.products, extras: Store.productFileExtras(), now: new Date() });
       if(!r.ok){ toast("ポータルの写しを更新できませんでした：" + r.reason, true); return; }
       Store.data.portalMirror = { name: fh.name, writtenAt: new Date().toISOString(), count: r.count };
@@ -1925,10 +1953,11 @@ const App = {
       }
       Store.data.products = imported;
       Store.data.masterSync = { name: fh.name, lastModified: file.lastModified, appliedAt: new Date().toISOString(), count: imported.length, format: MASTER_IMPORT_FORMAT };
-      await Store.save();
+      const saveResult = await Store.save();
       toast(`特価マスタ「${fh.name}」で商品データを更新しました（${imported.length.toLocaleString()}件）`);
       if(this.view === "products") this.render();
-      await this.runPortalMirror({ silent: true });   // ポータルの写しにも同じ内容を書く（許可は求めない）
+      // ポータルの写しにも同じ内容を書く（許可は求めない）。平井さんの商品データ.json に書けた時だけ（読み直した・書けなかった時は古い中身を写さない）
+      if(saveResult === "written") await this.runPortalMirror({ silent: true });
     }catch(e){
       console.error(e);
       toast("特価マスタの自動更新に失敗しました：" + e.message, true);
@@ -3547,6 +3576,8 @@ const ViewProducts = {
         if(!(await ensureFilePermission(fh, "readwrite"))){ toast("ポータルの写しへの書き込みが許可されませんでした", true); return; }
         toast("次に、書く前のバックアップを置くフォルダ（作業場の バックアップ\\ポータル商品データ など）を選んでください");
         const dir = await window.showDirectoryPicker({ id: "portalMirrorBackup", mode: "readwrite" });
+        const ng = await checkPortalMirrorTargets(fh, dir, Store.productFileHandle);
+        if(ng){ toast("ポータルの写しを設定できませんでした：" + ng, true); return; }
         this.portalFileHandle = fh; this.portalBackupHandle = dir;
         await saveHandle(PORTAL_MIRROR_FILE_KEY, fh); await saveHandle(PORTAL_MIRROR_BACKUP_KEY, dir);
         App.render();
@@ -3658,7 +3689,7 @@ const ViewProducts = {
       const saved = Store.save(); close(); App.render();
       toast(`${imported.length} 件で原価リストを置き換えました`);
       // 特価マスタからの取込みの時だけ、保存の後にポータルの写しにも書く（2026-12-25）
-      saved.then(()=>{ if(opts && opts.fromMaster) App.runPortalMirror({ silent: true }); });
+      saved.then(r=>{ if(opts && opts.fromMaster && r === "written") App.runPortalMirror({ silent: true }); });
     });
     overlay.querySelector("#im-merge").addEventListener("click", ()=>{
       // 条件別の価格の扱いは、特価マスタからの取込みかどうかで変わる（mergeImportedProducts）
@@ -3666,7 +3697,7 @@ const ViewProducts = {
       const saved = Store.save(); close(); App.render();
       toast(`反映しました（新規 ${added} 件 / 更新 ${updated} 件）`);
       // 特価マスタからの取込みの時だけ、保存の後にポータルの写しにも書く（2026-12-25）
-      saved.then(()=>{ if(opts && opts.fromMaster) App.runPortalMirror({ silent: true }); });
+      saved.then(r=>{ if(opts && opts.fromMaster && r === "written") App.runPortalMirror({ silent: true }); });
     });
   }
 };

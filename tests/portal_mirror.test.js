@@ -11,7 +11,7 @@ function loadApp() {
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "js", "app.js"), "utf8") +
-    ";this.__t={mirrorPortalCopy,portalBackupName,buildProductFileJson};", ctx);
+    ";this.__t={mirrorPortalCopy,portalBackupName,buildProductFileJson,checkPortalMirrorTargets};", ctx);
   return ctx.__t;
 }
 
@@ -93,4 +93,35 @@ test("バックアップは新しい5つだけ残し、名前の形が違うフ�
                              "商品データ_20261206_080000.json", "商品データ_20261225_091005.json"]);
   assert.ok(dir.files.has("メモ.txt"));
   assert.ok(dir.files.has("商品データ.json"));
+});
+test("バックアップの書き込みに失敗したら、作りかけのバックアップを消し、書き込みを取り消す（最終レビュー M4・M5）", async () => {
+  const t = loadApp();
+  let aborted = 0;
+  const dir = fakeDir([]);
+  dir.getFileHandle = async (n) => { const f = { kind: "file", name: n, async createWritable() { return { write: async () => { throw new Error("容量不足"); }, close: async () => {}, abort: async () => { aborted++; } }; } }; dir.files.set(n, f); return f; };
+  const r = await t.mirrorPortalCopy({ fileHandle: fakeFile("商品データ.json", "元"), backupDir: dir, products: products(1000), extras, now: NOW });
+  assert.equal(r.ok, false);
+  assert.equal(aborted, 1);
+  assert.equal(dir.files.has("商品データ_20261225_091005.json"), false, "作りかけのバックアップが残っている");
+});
+test("ポータルのファイルの書き込みに失敗したら、取り消して ok:false を返す（最終レビュー M5）", async () => {
+  const t = loadApp();
+  let aborted = 0;
+  const file = fakeFile("商品データ.json", "元");
+  file.createWritable = async () => ({ write: async () => { throw new Error("同期中"); }, close: async () => {}, abort: async () => { aborted++; } });
+  const r = await t.mirrorPortalCopy({ fileHandle: file, backupDir: fakeDir([]), products: products(1000), extras, now: NOW });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /同期中/);
+  assert.equal(aborted, 1);
+  assert.equal(file.text, "元");
+});
+test("写しの選び方の確かめ：バックアップ先が写しのあるフォルダ・社内ポータルのフォルダ、写しが平井さんの商品データと同じファイルなら断る（最終レビュー I1・M1）", async () => {
+  const t = loadApp();
+  const fh = { name: "商品データ.json", isSameEntry: async o => o === fh };
+  const mine = { name: "商品データ.json", isSameEntry: async o => o === mine };
+  const ok = { name: "ポータル商品データ", resolve: async () => null };
+  assert.equal(await t.checkPortalMirrorTargets(fh, ok, mine), "");
+  assert.match(await t.checkPortalMirrorTargets(fh, { name: "x", resolve: async () => ["商品データ.json"] }, mine), /写しと同じフォルダ/);
+  assert.match(await t.checkPortalMirrorTargets(fh, { name: "社内ポータル - 見積りアプリ（試作用）", resolve: async () => null }, mine), /社内ポータル/);
+  assert.match(await t.checkPortalMirrorTargets(fh, ok, fh), /同じファイル/);
 });

@@ -16,6 +16,7 @@ function loadApp(writer) {
   vm.runInContext(SRC + ";this.__t={Store,defaultData,ViewProducts,App};this.__setToast=f=>{toast=f};", ctx);
   const t = ctx.__t;
   t.Store.data = t.defaultData();
+  t.realSave = t.Store.save;
   t.Store.save = async () => {};
   t.toasts = [];
   try { ctx.__setToast((m, err) => t.toasts.push({ m, err: !!err })); } catch (e) {}
@@ -58,9 +59,9 @@ test("読むだけの PC：ポータルの写しの行もボタンも出さな�
 
 test("特価マスタの自動更新：商品データを保存した後に、ポータルの写しを（許可を求めずに）書く", () => {
   const b = fnBody("async runMasterSync(opts)");
-  const save = b.indexOf("await Store.save();");
-  const mirror = b.indexOf("this.runPortalMirror({ silent: true })");
-  assert.ok(save >= 0 && mirror > save, "保存の後に runPortalMirror({ silent: true }) が無い");
+  const save = b.indexOf("const saveResult = await Store.save();");
+  const mirror = b.indexOf("if(saveResult === \"written\") await this.runPortalMirror({ silent: true })");
+  assert.ok(save >= 0 && mirror > save, "保存してファイルに書けた時だけ runPortalMirror({ silent: true }) を呼ぶ形になっていない（最終レビュー I2）");
 });
 
 test("取込みの確認画面：特価マスタからの時だけ、置き換え・反映の後にポータルの写しを書く", () => {
@@ -68,7 +69,7 @@ test("取込みの確認画面：特価マスタからの時だけ、置き換�
   const rep = b.slice(0, b.indexOf("#im-merge"));
   const mer = b.slice(b.indexOf("#im-merge"), b.indexOf("#im-merge") + 700);
   for (const part of [rep, mer]) {
-    assert.match(part, /if\(opts && opts\.fromMaster\)[^;]*App\.runPortalMirror\(\{ silent: true \}\)/);
+    assert.match(part, /saved\.then\(r=>\{ if\(opts && opts\.fromMaster && r === "written"\) App\.runPortalMirror\(\{ silent: true \}\)/);
   }
 });
 
@@ -115,4 +116,31 @@ test("起動時に、選んだポータルの写しとバックアップ先を�
   const b = fnBody("  init(");
   assert.match(b, /loadHandle\(PORTAL_MIRROR_FILE_KEY\)/);
   assert.match(b, /loadHandle\(PORTAL_MIRROR_BACKUP_KEY\)/);
+});
+
+// Store.save の結果（最終レビュー I2）：ファイルに書けた・ほかの所の更新を読み直した・書けなかった を返す
+function saveApp(fileOpts) {
+  const t = loadApp(true);
+  t.Store.save = t.realSave;   // 本物の save を使う（loadApp の差し替えを戻す）
+  t.App.render = () => {};   // 画面の描き直しはテストでは行わない
+  const file = { name: "商品データ.json", lastModified: 5, text: "[]",
+    async getFile() { return { lastModified: file.lastModified, text: async () => file.text }; },
+    async createWritable() { if (fileOpts && fileOpts.fail) throw new Error("書けません"); return { write: async s => { file.text = s; }, close: async () => { file.lastModified++; } }; } };
+  t.Store.productFileHandle = file;
+  t.Store.productFileLastModified = (fileOpts && fileOpts.changed) ? 1 : 5;
+  t.Store.data.products = [{ code: "T-1" }];
+  return t;
+}
+test("Store.save：ファイルに書けたら \"written\"", async () => {
+  assert.equal(await saveApp().Store.save(), "written");
+});
+test("Store.save：ほかの所で更新されていて読み直したら \"reloaded\"", async () => {
+  assert.equal(await saveApp({ changed: true }).Store.save(), "reloaded");
+});
+test("Store.save：書けなかったら \"failed\"", async () => {
+  assert.equal(await saveApp({ fail: true }).Store.save(), "failed");
+});
+test("【ポータルの写しを選ぶ】・書く前：選び方を確かめてから使う（最終レビュー I1・M1）", () => {
+  assert.match(fnBody("btn-portal-mirror-set\");"), /await checkPortalMirrorTargets\(fh, dir, Store\.productFileHandle\)/);
+  assert.match(fnBody("async runPortalMirror(opts)"), /await checkPortalMirrorTargets\(fh, dir, Store\.productFileHandle\)/);
 });
