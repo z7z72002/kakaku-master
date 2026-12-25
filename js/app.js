@@ -546,14 +546,25 @@ function matchLineCode(productCode, lineCodes){
   const code = (productCode||"").trim();
   // 品番本体だけでなく、括弧内に記載されたラインコード（例: SP26-11641（GR33-））も候補にする
   const candidates = [code, ...extractParenCodes(code)];
-  let best = null;
+  // 末尾が英字だけのライン（例「EC-XX00-M」）は、番号のすぐ後ろにその英字が付く品番（EC-XX00-1111M・XX79-1371SN-N1）に当て、
+  // 普通の前方一致のラインより優先する（2026-12-25 平井さんの指示）。それぞれの中では長いものを選ぶ
+  let best = null, bestSuffix = null;
   for(const lc of (lineCodes||[])){
     if(!lc.code) continue;
+    const sm = /^(.*-)([A-Za-z]+)$/.exec(lc.code);
     for(const cand of candidates){
-      if(cand.startsWith(lc.code) && (!best || lc.code.length > best.code.length)) best = lc;
+      if(sm){
+        const rest = cand.startsWith(sm[1]) ? cand.slice(sm[1].length) : null;
+        if(rest !== null && lineSuffixMatches(rest, sm[2]) && (!bestSuffix || lc.code.length > bestSuffix.code.length)) bestSuffix = lc;
+      } else if(cand.startsWith(lc.code) && (!best || lc.code.length > best.code.length)) best = lc;
     }
   }
-  return best;
+  return bestSuffix || best;
+}
+// 「1111M」「1371SN-N1」のように、数字のすぐ後ろに英字 suffix が付き、その後ろが英字でない（または終わり）か
+function lineSuffixMatches(rest, suffix){
+  const m = /^\d+([A-Za-z]+)/.exec(rest);
+  return !!m && m[1].toUpperCase() === suffix.toUpperCase();
 }
 // 品名の前にライン名（指数・最低価格のライン名。例 EC-GPX79-14908 → 「ｴｺﾊｲｳﾚｯｸｽP ｸﾞﾗﾝﾃﾞﾎﾞｰﾙ GOLD IT」）を付ける（2026-10-19 平井さんの指示）。
 /* ---------- 品番が誤っている時の品番候補（2026-10-21）。アプリと見積スキル（quote_tool.js）で共用 ---------- */
