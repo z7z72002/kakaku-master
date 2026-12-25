@@ -1773,6 +1773,12 @@ const App = {
         else this.armMasterFolderPermission();
         if(this.view === "products") this.render();
       }).catch(()=>{});
+      // ポータルの写し（2026-12-25）：選んだファイルとバックアップ先を読み込むだけ（許可は書く時に確かめる）
+      Promise.all([loadHandle(PORTAL_MIRROR_FILE_KEY), loadHandle(PORTAL_MIRROR_BACKUP_KEY)]).then(([fh, dir])=>{
+        if(!fh || !dir) return;
+        ViewProducts.portalFileHandle = fh; ViewProducts.portalBackupHandle = dir;
+        if(this.view === "products") this.render();
+      }).catch(()=>{});
       // 商品データファイルの自動復元はベストエフォート：復元できなくても「未連携」のまま普通に使える
       loadProductFileHandle().then(async handle=>{
         if(!handle) return;
@@ -1845,6 +1851,34 @@ const App = {
     return true;
   },
 
+  // ポータルの写し（2026-12-25）：更新するPCで、写しとバックアップ先が設定済みの時だけ書く。
+  // silent（自動の取り込みの後）は許可を求めず、許可が無ければ書かずに知らせる。書けなくても商品データの更新は止めない
+  async runPortalMirror(opts){
+    opts = opts || {};
+    const vp = ViewProducts;
+    if(!isProductFileWriter() || !vp.portalMirrorSet()) return;
+    if(this._portalMirrorRunning) return;
+    this._portalMirrorRunning = true;
+    try{
+      const fh = vp.portalFileHandle, dir = vp.portalBackupHandle;
+      const ok = opts.silent
+        ? (await queryFilePermissionSilent(fh, "readwrite")) && (await queryFilePermissionSilent(dir, "readwrite"))
+        : (await ensureFilePermission(fh, "readwrite")) && (await ensureDirPermission(dir));
+      if(!ok){ toast("ポータルの写しを更新できませんでした：書き込みの許可がありません。「ポータルの写しを今すぐ書く」を押してください", true); return; }
+      const r = await mirrorPortalCopy({ fileHandle: fh, backupDir: dir, products: Store.data.products, extras: Store.productFileExtras(), now: new Date() });
+      if(!r.ok){ toast("ポータルの写しを更新できませんでした：" + r.reason, true); return; }
+      Store.data.portalMirror = { name: fh.name, writtenAt: new Date().toISOString(), count: r.count };
+      await Store.save();
+      toast(`ポータルの写し（${fh.name}）も更新しました（前の中身はバックアップ済み）`);
+      if(this.view === "products") this.render();
+    }catch(e){
+      console.error(e);
+      toast("ポータルの写しを更新できませんでした：" + e.message, true);
+    }finally{
+      this._portalMirrorRunning = false;
+    }
+  },
+
   // 商品データファイルと連携済みで、特価マスタのフォルダに読み取り許可がある時だけ自動更新を確認する
   async maybeRunMasterSync(){
     const dir = ViewProducts.masterFolderHandle;
@@ -1894,6 +1928,7 @@ const App = {
       await Store.save();
       toast(`特価マスタ「${fh.name}」で商品データを更新しました（${imported.length.toLocaleString()}件）`);
       if(this.view === "products") this.render();
+      await this.runPortalMirror({ silent: true });   // ポータルの写しにも同じ内容を書く（許可は求めない）
     }catch(e){
       console.error(e);
       toast("特価マスタの自動更新に失敗しました：" + e.message, true);
@@ -3193,6 +3228,17 @@ const ViewProducts = {
   filterKg: "",
   DISPLAY_LIMIT: 200,
   masterFolderHandle: null,
+  // ポータルの写し（2026-12-25）：社内ポータル「見積りアプリ（試作用）」の商品データ.json と、書く前のバックアップ先
+  portalFileHandle: null,
+  portalBackupHandle: null,
+  portalMirrorSet(){ return !!(this.portalFileHandle && this.portalBackupHandle); },
+  portalMirrorLineHtml(){
+    if(!this.portalMirrorSet()) return "ポータルの写し：未設定（「ポータルの写しを選ぶ」で、社内ポータル「見積りアプリ（試作用）」の商品データ.json とバックアップ先を選ぶと、特価マスタで更新した時に同じ内容を自動で書きます）";
+    const m = Store.data.portalMirror;
+    return `ポータルの写し：「<strong>${escapeHtml(this.portalFileHandle.name)}</strong>」に特価マスタの更新と同じ内容を自動で書きます`
+      + (m ? ` ／ 最終書き込み：${formatDateTimeJp(m.writtenAt)}（${Number(m.count).toLocaleString()}件）` : "")
+      + `・バックアップ「<strong>${escapeHtml(this.portalBackupHandle.name)}</strong>」に新しい5つを残します`;
+  },
 
   // 品番・品名の検索語が変わったら、Kg の選択は「すべて」に戻す
   setCodeFilter(value){
@@ -3263,7 +3309,8 @@ const ViewProducts = {
               ? `フォルダ「<strong>${escapeHtml(this.masterFolderHandle.name)}</strong>」に新しい特価マスタが置かれたら、アプリを開いた時に商品データを自動で更新します`
               : "未設定（「特価マスタの自動更新フォルダを設定」で特価マスタを置くフォルダを選ぶと、新しい特価マスタで自動更新します）"}
             ${Store.data.masterSync ? `／ 最終更新：${escapeHtml(Store.data.masterSync.name)}（${formatDateTimeJp(Store.data.masterSync.appliedAt)}・${Number(Store.data.masterSync.count).toLocaleString()}件）` : ""}
-          </div>`}` : ""}
+          </div>
+          <div class="sub" style="margin-top:2px;">${this.portalMirrorLineHtml()}</div>`}` : ""}
         </div>
         <div class="btn-row">
           ${FS_ACCESS_SUPPORTED ? `
@@ -3277,7 +3324,12 @@ const ViewProducts = {
           <button class="btn primary" id="btn-import-master">特価マスタファイルを取込む</button>
           ${FS_ACCESS_SUPPORTED ? `
           <button class="btn ghost" id="btn-set-master-folder">${this.masterFolderHandle ? "特価マスタの自動更新フォルダを変更" : "特価マスタの自動更新フォルダを設定"}</button>
-          ${this.masterFolderHandle ? `<button class="btn" id="btn-run-master-sync">特価マスタを今すぐ確認</button>` : ""}` : ""}
+          ${this.masterFolderHandle ? `<button class="btn" id="btn-run-master-sync">特価マスタを今すぐ確認</button>` : ""}
+          ${this.portalMirrorSet() ? `
+          <button class="btn ghost" id="btn-portal-mirror-set">ポータルの写しを変更</button>
+          <button class="btn ghost" id="btn-portal-mirror-run">ポータルの写しを今すぐ書く</button>
+          <button class="btn ghost" id="btn-portal-mirror-clear">ポータルの写しを解除</button>` : `
+          <button class="btn ghost" id="btn-portal-mirror-set">ポータルの写しを選ぶ</button>`}` : ""}
           ${FS_ACCESS_SUPPORTED ? `<button class="btn ghost" id="btn-product-file-readonly">読むだけに戻す</button>` : ""}`}
         </div>
       </div>
@@ -3487,6 +3539,31 @@ const ViewProducts = {
         if(e.name !== "AbortError") toast("フォルダを設定できませんでした：" + e.message, true);
       }
     });
+    // ポータルの写し：①ファイル → ②書き込みの許可 → ③バックアップ先フォルダ の順に選ぶ（2026-12-25）
+    const portalSetBtn = document.getElementById("btn-portal-mirror-set");
+    if(portalSetBtn) portalSetBtn.addEventListener("click", async ()=>{
+      try{
+        const [fh] = await window.showOpenFilePicker({ id: "portalMirrorFile", multiple: false, types: [{ description: "商品データ", accept: { "application/json": [".json"] } }] });
+        if(!(await ensureFilePermission(fh, "readwrite"))){ toast("ポータルの写しへの書き込みが許可されませんでした", true); return; }
+        toast("次に、書く前のバックアップを置くフォルダ（作業場の バックアップ\\ポータル商品データ など）を選んでください");
+        const dir = await window.showDirectoryPicker({ id: "portalMirrorBackup", mode: "readwrite" });
+        this.portalFileHandle = fh; this.portalBackupHandle = dir;
+        await saveHandle(PORTAL_MIRROR_FILE_KEY, fh); await saveHandle(PORTAL_MIRROR_BACKUP_KEY, dir);
+        App.render();
+        toast(`ポータルの写しを「${fh.name}」に設定しました。特価マスタで更新した時に同じ内容を書きます`);
+      }catch(e){
+        if(e.name !== "AbortError") toast("ポータルの写しを設定できませんでした：" + e.message, true);
+      }
+    });
+    const portalRunBtn = document.getElementById("btn-portal-mirror-run");
+    if(portalRunBtn) portalRunBtn.addEventListener("click", ()=> App.runPortalMirror({ silent: false }));
+    const portalClearBtn = document.getElementById("btn-portal-mirror-clear");
+    if(portalClearBtn) portalClearBtn.addEventListener("click", async ()=>{
+      this.portalFileHandle = null; this.portalBackupHandle = null;
+      try{ await clearHandle(PORTAL_MIRROR_FILE_KEY); await clearHandle(PORTAL_MIRROR_BACKUP_KEY); }catch(e){}
+      App.render();
+      toast("ポータルの写しを解除しました（ポータルのファイルはそのままです）");
+    });
     const runMasterSyncBtn = document.getElementById("btn-run-master-sync");
     if(runMasterSyncBtn) runMasterSyncBtn.addEventListener("click", async ()=>{
       try{
@@ -3578,14 +3655,18 @@ const ViewProducts = {
     });
     overlay.querySelector("#im-replace").addEventListener("click", ()=>{
       Store.data.products = imported;
-      Store.save(); close(); App.render();
+      const saved = Store.save(); close(); App.render();
       toast(`${imported.length} 件で原価リストを置き換えました`);
+      // 特価マスタからの取込みの時だけ、保存の後にポータルの写しにも書く（2026-12-25）
+      saved.then(()=>{ if(opts && opts.fromMaster) App.runPortalMirror({ silent: true }); });
     });
     overlay.querySelector("#im-merge").addEventListener("click", ()=>{
       // 条件別の価格の扱いは、特価マスタからの取込みかどうかで変わる（mergeImportedProducts）
       const { added, updated } = mergeImportedProducts(Store.data.products, imported, !!(opts && opts.fromMaster));
-      Store.save(); close(); App.render();
+      const saved = Store.save(); close(); App.render();
       toast(`反映しました（新規 ${added} 件 / 更新 ${updated} 件）`);
+      // 特価マスタからの取込みの時だけ、保存の後にポータルの写しにも書く（2026-12-25）
+      saved.then(()=>{ if(opts && opts.fromMaster) App.runPortalMirror({ silent: true }); });
     });
   }
 };
